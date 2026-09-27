@@ -5,6 +5,7 @@ HWP/HWPX 템플릿을 업로드하고 목차·내용을 입력하면, **기존 �
 - **미리보기 = 다운로드 파일** (바이트 동일성 보장)
 - localhost에서 독립 실행 — 외부 경로 의존 없음 (`scripts/`, `templates/` 내장)
 - 원본: [younghai/AI_hwp](https://github.com/younghai/AI_hwp) 의 v4를 독립 repo로 추출
+- 최근 보안·rhwp·문서 품질 변경은 [변경 이력](#변경-이력-changelog)에서 날짜별로 확인할 수 있습니다.
 
 > 🧭 **작업 시작 전 반드시 읽을 것**: [`CLAUDE.md`](./CLAUDE.md) — 절대 규칙(R1~R8), 실수 이력, 아키텍처 제약
 > 📚 **의사결정 배경**: [`docs/adr/`](./docs/adr/) · 📘 **실수 레지스트리**: [`docs/lessons-learned.md`](./docs/lessons-learned.md)
@@ -134,6 +135,8 @@ apt-get install libcairo2   # Debian/Ubuntu
 | 서버 syntax 체크 | `cd server && for f in index.js lib/*.js services/*.js routes/*.js; do node --check "$f"; done` |
 
 ## 변경 이력 (Changelog)
+
+이 이력은 `codex/hwp-quality-safety-2026-09-27` 브랜치의 통합본 기준입니다. 기존 `AI_hwp/main`과는 Git 이력이 달라 아직 `main`에 병합되지 않았습니다.
 
 ### 2026-09-27 — 문서 품질 CI와 검증 파일 보존
 
