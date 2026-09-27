@@ -8,6 +8,7 @@ export function EditableDraft({
   isOptimistic,
   building,
   canRegenerate,
+  canBuild = true,
   onTitleChange,
   onSectionChange,
   onAddSection,
@@ -121,8 +122,8 @@ export function EditableDraft({
           <button type="button" className="secondary-button" onClick={() => onAddSection(sections.length - 1)}>
             + 섹션 추가
           </button>
-          <button type="button" className="primary-button" onClick={onBuild} disabled={building}>
-            {building ? 'HWPX 생성 중…' : '이 초안으로 HWPX 생성'}
+          <button type="button" className="primary-button" onClick={onBuild} disabled={building || !canBuild}>
+            {building ? 'HWPX 생성 중…' : canBuild ? '이 초안으로 HWPX 생성' : '원본 문서를 다시 업로드해 주세요'}
           </button>
         </div>
       )}

@@ -6,36 +6,57 @@
 
 ## 단계
 
-1. dev 서버 돌고 있는지 확인
+1. 결정적 골든 검사를 격리 환경에서 먼저 실행
    ```bash
-   lsof -nP -i:5188 -i:8788 | head
-   # 없으면: cd v4 && npm run dev
+   bash scripts/run-golden-isolated.sh
+   ```
+   이 스크립트는 `GENERATED_DIR`, `WORK_DIR`, `SERVER_ENV_FILE`,
+   `DOTENV_CONFIG_PATH`를 임시 경로로 분리한다. 실행 전후 기존
+   `generated/` 파일과 `server/.env` 해시가 같아야 한다.
+
+2. 격리된 dev 서버 기동
+   ```bash
+   VERIFY_ROOT="$(mktemp -d)"
+   mkdir -p "$VERIFY_ROOT/generated" "$VERIFY_ROOT/work"
+   : > "$VERIFY_ROOT/server.env"
+   GENERATED_DIR="$VERIFY_ROOT/generated" \
+   WORK_DIR="$VERIFY_ROOT/work" \
+   SERVER_ENV_FILE="$VERIFY_ROOT/server.env" \
+   DOTENV_CONFIG_PATH="$VERIFY_ROOT/server.env" \
+   pnpm run dev
+   ```
+   기본 주소는 client `http://127.0.0.1:5192`, server
+   `http://127.0.0.1:8792`다. 검증용 산출물과 설정 변경은
+   `$VERIFY_ROOT`에만 남긴다.
+
+3. 별도 터미널에서 smoke-test 실행
+   ```bash
+   bash tools/smoke-test.sh
    ```
 
-2. smoke-test 실행
-   ```bash
-   bash v4/tools/smoke-test.sh
-   ```
-
-3. 실패 항목 진단
-   - **단계 5 wasm magic 불일치** → Vite cache stale. `rm -rf v4/client/node_modules/.vite v3/node_modules/.vite` + dev 서버 재시작
+4. 실패 항목 진단
+   - **단계 5 wasm magic 불일치** → Vite cache stale. `bash hooks/post-deps-change.sh` 실행 후 격리 dev 서버 재시작
    - **단계 6 markers missing** → Python `apply_smart_replacements` / `normalize_toc` 회귀. `docs/adr/0003-ai-content-integrity.md` invariant 위반 여부 확인
-   - **health/providers 실패** → 서버 부팅 실패. `/tmp/omc-dev.log` 확인
+   - **health/providers 실패** → 서버 부팅 로그와 `http://127.0.0.1:8792/api/health` 응답 확인
 
-4. 수동 추가 검증 (edge case)
+5. 수동 추가 검증 (edge case)
    ```bash
    # AI가 1 섹션, 1 문장만 주는 시나리오
-   curl -X POST http://127.0.0.1:8788/api/export-hwpx \
+   curl -X POST http://127.0.0.1:8792/api/export-hwpx \
      -F "title=EDGE_1" \
      -F "toc=섹션A" \
      -F 'sections=[{"heading":"섹션A","body":"OneSentence."}]' \
      -F 'diagrams=[]' \
      -F "sourceMode=hwpx-template" \
-     -F "sourceFile=@templates/gonmun.hwpx" | jq -r .downloadUrl | xargs -I {} curl http://127.0.0.1:8788{} -o /tmp/edge1.hwpx
+     -F "sourceFile=@templates/gonmun.hwpx" | jq -r .downloadUrl | xargs -I {} curl http://127.0.0.1:8792{} -o "$VERIFY_ROOT/edge1.hwpx"
 
-   python3 v4/tools/verify-hwpx-markers.py /tmp/edge1.hwpx OneSentence
+   python3 tools/verify-hwpx-markers.py "$VERIFY_ROOT/edge1.hwpx" OneSentence
    # 결과: 정확히 1회. 중복 있으면 pad 버그 회귀
    ```
+
+검증이 끝난 뒤 `$VERIFY_ROOT` 경로를 기록한다. 임시 파일 삭제는 범위를
+확인하고 명시적으로 결정하며, 기존 `generated/`나 `server/.env`를 정리 대상으로
+사용하지 않는다.
 
 ## Failure Mode 체크리스트
 

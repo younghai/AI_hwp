@@ -54,16 +54,29 @@ describe('streamGenerateDraft', () => {
     })
   })
 
-  it('throws stream-unavailable when fetch rejects', async () => {
+  it('surfaces a transport error without replaying the generation request', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('network down') }))
 
-    await expect(streamGenerateDraft({}, undefined, vi.fn())).rejects.toThrow('stream-unavailable')
+    await expect(streamGenerateDraft({}, undefined, vi.fn())).rejects.toThrow('자동 재시도하지 않았습니다')
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 
-  it('throws stream-unavailable when the response is not ok', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, body: sseStream([]) })))
+  it('surfaces a non-ok response without replaying the generation request', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503, body: sseStream([]) })))
 
-    await expect(streamGenerateDraft({}, undefined, vi.fn())).rejects.toThrow('stream-unavailable')
+    await expect(streamGenerateDraft({}, undefined, vi.fn())).rejects.toThrow('HTTP 503')
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not replay when progress is followed by EOF without a result', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      body: sseStream(['event: progress\ndata: {"phase":"calling"}\n\n'])
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(streamGenerateDraft({}, undefined, vi.fn())).rejects.toThrow('연결이 종료됐습니다')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('throws the SSE error event message without falling back', async () => {

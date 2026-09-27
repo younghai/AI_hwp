@@ -2,12 +2,13 @@ import { Router } from 'express'
 import crypto from 'crypto'
 import fs from 'fs/promises'
 import path from 'path'
-import multer from 'multer'
 import { sendError } from '../lib/errors.js'
 import { requireSession } from '../lib/authGuard.js'
 import { decodeOriginalName, assertValidUpload } from '../lib/upload.js'
-import { MAX_UPLOAD_BYTES, MAX_UPLOAD_MB } from '../../shared/limits.js'
+import { MAX_UPLOAD_BYTES } from '../../shared/limits.js'
 import { workDirectory } from '../lib/paths.js'
+import { createBoundedMultipart } from '../lib/multipart.js'
+import { requestAbortSignal } from '../lib/requestAbort.js'
 import { extractMarkdown, isHwpConverterAvailable } from '../services/hwpConvert.js'
 
 // 프롬프트로 흘러갈 상한보다 넉넉하되 폭주는 차단 — 클라이언트가 최종 예산
@@ -22,22 +23,14 @@ export function capMarkdown(buf) {
   return { markdown: buf.subarray(0, MAX_MARKDOWN_BYTES).toString('utf-8'), truncated: true }
 }
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_UPLOAD_BYTES } })
 const router = Router()
 
-// multer 에러를 JSON 으로 (FE-02 규약 — export.js 와 동일).
-function uploadExtractFile(req, res, next) {
-  upload.single('file')(req, res, (err) => {
-    if (!err) return next()
-    if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
-      return res.status(413).json({
-        ok: false,
-        error: `파일이 너무 큽니다. 최대 ${MAX_UPLOAD_MB}MB까지 업로드할 수 있습니다.`
-      })
-    }
-    return res.status(400).json({ ok: false, error: '파일 업로드에 실패했습니다.' })
-  })
-}
+const uploadExtractFile = createBoundedMultipart({
+  fileFields: [{ name: 'file', maxCount: 1, maxBytes: MAX_UPLOAD_BYTES }],
+  totalBytes: MAX_UPLOAD_BYTES + 64 * 1024,
+  maxFields: 0,
+  singleField: 'file'
+})
 
 // HC-2: 업로드 문서를 hwpConverter 로 Markdown 추출해 표 구조가 보존된
 // 원문 컨텍스트를 돌려준다. 변환기 미가용/실패는 HTTP 200 + ok:false —
@@ -45,6 +38,7 @@ function uploadExtractFile(req, res, next) {
 router.post('/api/extract', requireSession, uploadExtractFile, async (req, res) => {
   let inputPath = null
   let mdPath = null
+  const signal = requestAbortSignal(req, res)
   try {
     const file = req.file
     if (!file) return res.status(400).json({ ok: false, error: '파일이 없습니다.' })
@@ -59,7 +53,7 @@ router.post('/api/extract', requireSession, uploadExtractFile, async (req, res) 
     inputPath = path.join(workDirectory, `${crypto.randomUUID()}${ext}`)
     await fs.writeFile(inputPath, file.buffer)
 
-    mdPath = await extractMarkdown(inputPath, workDirectory)
+    mdPath = await extractMarkdown(inputPath, workDirectory, { signal })
     if (!mdPath) return res.json({ ok: false, reason: 'convert-failed' })
 
     const { markdown, truncated } = capMarkdown(await fs.readFile(mdPath))

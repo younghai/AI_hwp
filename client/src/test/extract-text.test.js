@@ -52,4 +52,18 @@ describe('fetchServerExtract (HC-2)', () => {
     const file = new File([new Uint8Array([1])], 'a.hwp')
     await expect(fetchServerExtract(file)).resolves.toBeNull()
   })
+
+  it('forwards cancellation and preserves AbortError', async () => {
+    const controller = new AbortController()
+    vi.stubGlobal('fetch', vi.fn((_url, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true })
+    })))
+    const file = new File([new Uint8Array([1])], 'a.hwp')
+    const request = fetchServerExtract(file, { signal: controller.signal })
+
+    controller.abort()
+
+    await expect(request).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetch).toHaveBeenCalledWith('/api/extract', expect.objectContaining({ signal: controller.signal }))
+  })
 })

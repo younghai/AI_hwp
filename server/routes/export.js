@@ -1,32 +1,29 @@
 import { Router } from 'express'
-import multer from 'multer'
+import fs from 'fs/promises'
+import path from 'path'
 import { buildHwpx } from '../services/hwpxBuilder.js'
-import { sendError } from '../lib/errors.js'
+import { sendError, createHttpError } from '../lib/errors.js'
 import { requireSession } from '../lib/authGuard.js'
-import { MAX_UPLOAD_BYTES, MAX_UPLOAD_MB } from '../../shared/limits.js'
+import { artifactOwnerId, registerArtifact, removeArtifactMetadata } from '../lib/artifacts.js'
+import { generatedDirectory } from '../lib/paths.js'
+import { requestAbortSignal } from '../lib/requestAbort.js'
+import { createBoundedMultipart } from '../lib/multipart.js'
+import {
+  MAX_DIAGRAMS,
+  MAX_DIAGRAM_PNG_BYTES,
+  MAX_EXPORT_BYTES,
+  MAX_UPLOAD_BYTES
+} from '../../shared/limits.js'
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_UPLOAD_BYTES } })
 const router = Router()
-
-// Accept the source template (sourceFile) plus client pre-rendered diagram PNGs
-// (diagramImages, review B1). Wrap multer so its errors (e.g. file too large)
-// return JSON, not an HTML 500 the client's response.json() can't parse (FE-02).
-const uploadFields = upload.fields([
-  { name: 'sourceFile', maxCount: 1 },
-  { name: 'diagramImages', maxCount: 20 }
-])
-function uploadExportFiles(req, res, next) {
-  uploadFields(req, res, (err) => {
-    if (!err) return next()
-    if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
-      return res.status(413).json({
-        ok: false,
-        error: `파일이 너무 큽니다. 최대 ${MAX_UPLOAD_MB}MB까지 업로드할 수 있습니다.`
-      })
-    }
-    return res.status(400).json({ ok: false, error: '파일 업로드에 실패했습니다.' })
-  })
-}
+const uploadExportFiles = createBoundedMultipart({
+  fileFields: [
+    { name: 'sourceFile', maxCount: 1, maxBytes: MAX_UPLOAD_BYTES },
+    { name: 'diagramImages', maxCount: MAX_DIAGRAMS, maxBytes: MAX_DIAGRAM_PNG_BYTES }
+  ],
+  totalBytes: MAX_EXPORT_BYTES,
+  maxFields: 8
+})
 
 // docFields arrives as a JSON string in the multipart body. A malformed payload
 // degrades to undefined (the worker just skips label/value fill) rather than
@@ -42,7 +39,11 @@ function parseDocFields(raw) {
 }
 
 router.post('/api/export-hwpx', requireSession, uploadExportFiles, async (req, res) => {
+  let generatedFileName = null
   try {
+    const ownerId = artifactOwnerId(req.user)
+    if (!ownerId) throw createHttpError('문서 소유자를 확인할 수 없습니다.', 401)
+    const signal = requestAbortSignal(req, res)
     const result = await buildHwpx({
       title: String(req.body?.title || '').trim(),
       sourceMode: String(req.body?.sourceMode || '').trim(),
@@ -52,10 +53,19 @@ router.post('/api/export-hwpx', requireSession, uploadExportFiles, async (req, r
       rawDiagrams: req.body?.diagrams || '[]',
       docType: String(req.body?.docType || '').trim() || undefined,
       docFields: parseDocFields(req.body?.docFields),
-      edited: req.body?.edited === 'true'
+      edited: req.body?.edited === 'true',
+      signal
     })
+    generatedFileName = result.fileName
+    await registerArtifact({ fileName: result.fileName, ownerId, kind: 'generated-hwpx' })
     res.json({ ok: true, ...result })
   } catch (error) {
+    if (generatedFileName) {
+      await Promise.all([
+        fs.rm(path.join(generatedDirectory, generatedFileName), { force: true }),
+        removeArtifactMetadata(generatedFileName)
+      ]).catch(() => {})
+    }
     sendError(res, error)
   }
 })

@@ -1,27 +1,43 @@
 import fs from 'fs/promises'
 import path from 'path'
 import { fileURLToPath } from 'url'
-import { AI_PROVIDERS } from './providers-config.js'
+import { parse as parseDotenv } from 'dotenv'
+import { AI_PROVIDERS, knownEnvKeys } from './providers-config.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const serverDir = path.resolve(path.dirname(__filename), '..')
 
 export function parseEnvFile(text) {
-  const map = new Map()
-  if (!text) return map
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim()
-    if (!line || line.startsWith('#')) continue
-    const eq = line.indexOf('=')
-    if (eq === -1) continue
-    const key = line.slice(0, eq).trim()
-    let value = line.slice(eq + 1).trim()
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-      value = value.slice(1, -1)
-    }
-    if (key) map.set(key, value)
+  return new Map(Object.entries(parseDotenv(text || '')))
+}
+
+const MAX_ENV_VALUE_LENGTH = 8192
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/u
+
+export function validateEnvValue(value) {
+  if (typeof value !== 'string') throw new TypeError('환경 설정 값은 문자열이어야 합니다.')
+  if (value.length > MAX_ENV_VALUE_LENGTH) throw new TypeError(`환경 설정 값은 ${MAX_ENV_VALUE_LENGTH}자를 초과할 수 없습니다.`)
+  if (CONTROL_CHARACTER.test(value)) throw new TypeError('환경 설정 값에 제어 문자를 포함할 수 없습니다.')
+  return value
+}
+
+export function serializeEnvValue(value) {
+  const validated = validateEnvValue(value)
+  if (validated.includes('`')) throw new TypeError('환경 설정 값에 백틱을 포함할 수 없습니다.')
+  return `\`${validated}\``
+}
+
+export function parseSettingsOverrides(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new TypeError('환경 설정은 객체여야 합니다.')
   }
-  return map
+  const allowedKeys = knownEnvKeys()
+  const parsed = {}
+  for (const [key, value] of Object.entries(input)) {
+    if (!allowedKeys.has(key)) throw new TypeError(`허용되지 않은 환경 설정 키입니다: ${key}`)
+    parsed[key] = validateEnvValue(value)
+  }
+  return parsed
 }
 
 // Serialize .env writes: read→merge→write is not atomic, so concurrent callers
@@ -35,7 +51,12 @@ export function writeEnvFile(overrides = {}) {
 }
 
 async function writeEnvFileUnsafe(overrides = {}) {
-  const envPath = path.join(serverDir, '.env')
+  const realEnvPath = path.join(serverDir, '.env')
+  const envPath = process.env.SERVER_ENV_FILE || realEnvPath
+  if (!path.isAbsolute(envPath)) throw new Error('SERVER_ENV_FILE must be an absolute path')
+  if (process.env.NODE_ENV === 'test' && path.resolve(envPath) === realEnvPath) {
+    throw new Error('Tests must use an isolated SERVER_ENV_FILE')
+  }
   let existing = ''
   try {
     existing = await fs.readFile(envPath, 'utf-8')
@@ -46,18 +67,14 @@ async function writeEnvFileUnsafe(overrides = {}) {
   for (const [key, value] of Object.entries(overrides)) {
     merged.set(key, value ?? '')
   }
-  const declaredKeys = new Set([
-    ...Object.values(AI_PROVIDERS).map((p) => p.envKey),
-    ...Object.values(AI_PROVIDERS).flatMap((p) => p.oauth ? [p.oauth.clientIdEnv, p.oauth.clientSecretEnv] : []),
-    'OAUTH_REDIRECT_BASE'
-  ])
+  const declaredKeys = knownEnvKeys()
   for (const key of declaredKeys) {
     if (!merged.has(key)) merged.set(key, process.env[key] || '')
   }
-  const formatLine = (key) => `${key}=${merged.get(key) ?? ''}`
+  const formatLine = (key) => `${key}=${serializeEnvValue(String(merged.get(key) ?? ''))}`
   const lines = [
     '# AI Provider API Keys',
-    ...Object.values(AI_PROVIDERS).map((p) => formatLine(p.envKey)),
+    ...Object.values(AI_PROVIDERS).map((p) => p.envKey).filter(Boolean).map(formatLine),
     '',
     '# OAuth Client Credentials',
     ...Object.values(AI_PROVIDERS).flatMap((p) =>

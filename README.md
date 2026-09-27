@@ -14,7 +14,7 @@ HWP/HWPX 템플릿을 업로드하고 목차·내용을 입력하면, **기존 �
 ## 🚀 Quick Start
 
 ```bash
-# 요구사항: Node 20+, pnpm 10, Python 3.9+
+# 요구사항: Node 22+, pnpm 10, Python 3.9+
 pnpm install                               # workspace 설치 (client + server)
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # 다이어그램용 (선택)
 
@@ -28,7 +28,7 @@ pnpm run dev                               # client(5192) + server(8792) 동시 
 
 AI API 키는 두 가지 방법으로 설정:
 1. `server/.env` 파일에 직접 입력 (`ANTHROPIC_API_KEY` 등 — 서버 재시작 필요)
-2. UI 우측 상단 **프로바이더 설정**에서 입력 → `server/.env`에 자동 저장
+2. 로컬 모드에서 UI 우측 상단 **프로바이더 설정**에 입력 → `server/.env`에 저장. protected 모드의 공용 키는 배포 환경에서만 관리합니다.
 
 > 💡 **API 키 없이도 전체 흐름을 체험할 수 있습니다.** 키가 없으면 "데모" 프로바이더가 자동 선택되어 예시 초안을 생성합니다(실제 AI 아님). 실제 AI 생성만 키가 필요합니다. 편집 중인 초안은 자동 저장되어 새로고침해도 복구할 수 있습니다.
 
@@ -45,6 +45,11 @@ GOOGLE_CLIENT_SECRET=...
 
 protected 모드에서는 인증 게이트·rate limit·helmet·산출물 격리·zip/XXE 방어가 활성화됩니다. HTTPS 프록시 뒤에서 운영하세요.
 
+- Google 사용자 ID를 생성물 소유자로 기록합니다. 생성 파일과 `.work/artifacts`의 소유권 메타데이터를 함께 백업·복원해야 합니다. 기존 소유자 정보가 없는 파일은 삭제하지 않으며 protected 모드에서 공개하지 않습니다.
+- protected 모드에서는 mock 로그인과 웹 공용 키 변경을 사용할 수 없습니다. 사용자별 provider OAuth 연결은 별도입니다.
+- 신뢰하는 reverse proxy를 사용할 때만 정확한 hop 수로 `TRUST_PROXY_HOPS`를 설정하세요. 프록시를 우회하는 직접 접근은 네트워크에서 차단해야 합니다.
+- `AUTH_MODE=local`은 기본적으로 loopback에서만 시작합니다. 컨테이너 내부 바인딩 예외 `ALLOW_INSECURE_LOCAL_AUTH=true`는 호스트 포트를 loopback에 게시한 로컬 실행에만 사용하세요.
+
 ### 🐳 Docker (단일 컨테이너 배포)
 
 Node·Python·libcairo(다이어그램용)·한글 폰트가 모두 포함된 단일 이미지로, 하나의 프로세스가 API와 빌드된 SPA를 함께 서빙합니다. **호스트에 cairo/폰트가 없어도 다이어그램 임베딩이 그대로 동작**합니다.
@@ -53,7 +58,7 @@ Node·Python·libcairo(다이어그램용)·한글 폰트가 모두 포함된 �
 docker compose up --build            # 빌드 후 http://127.0.0.1:8792
 # 또는 직접:
 docker build -t ai-hwp .
-docker run -p 8792:8792 ai-hwp
+docker run -p 127.0.0.1:8792:8792 -e ALLOW_INSECURE_LOCAL_AUTH=true ai-hwp
 ```
 
 - 실제 AI 키/OAuth 시크릿은 이미지에 굽지 않습니다 — 런타임에 주입하세요. `cp server/.env.example .env` 후 채우면 `docker compose`가 자동 로드합니다(`.env`, 선택).
@@ -71,12 +76,20 @@ docker run -p 8792:8792 ai-hwp
 
 ### 다이어그램 사전 요건 (선택)
 
-SVG → PNG 변환에 네이티브 `libcairo`가 필요합니다. 없으면 다이어그램만 생략되고 나머지는 정상 동작합니다.
+브라우저의 PNG 변환이 실패하면 서버가 `libcairo`를 이용해 재시도합니다. 양쪽 변환이 모두 실패하면 도형을 조용히 생략하지 않고 생성을 중단합니다. 다이어그램은 문서당 최대 20개입니다.
 
 ```bash
 brew install cairo          # macOS (서버가 /opt/homebrew/lib 을 자동 탐색)
 apt-get install libcairo2   # Debian/Ubuntu
 ```
+
+### 문서 생성과 오류 처리
+
+- 현재 양식 편집은 XML 구역이 하나인 HWPX를 지원합니다. 다중 구역 또는 구역 선언이 일치하지 않는 템플릿은 명확한 오류로 거절해 뒤쪽 원본 내용이 남지 않게 합니다. 구역 수는 페이지 수와 다릅니다.
+- 초안을 수정하면 이전 결과의 다운로드·변환을 비활성화합니다. 수정한 내용으로 다시 생성한 뒤 다운로드하세요.
+- 필수 검증기를 실행할 수 없거나 문서 오류가 발견되면 완료로 표시하지 않습니다. Polaris는 선택적 검증기입니다.
+- AI 스트림 연결이 끊겨도 새 유료 생성을 자동 실행하지 않습니다. 파싱/스키마 복구는 최대 1회이며, 제공자 오류는 자동 재시도하지 않습니다.
+- 로컬 검증 결과와 실제 AI·Google OAuth·한컴 오피스 호환성·운영 부하 검증은 별개입니다. 상세 변경과 검증 기록은 `docs/remediation-2026-09-19.md`를 참고하세요.
 
 ## 📂 폴더 구조
 
@@ -116,8 +129,27 @@ apt-get install libcairo2   # Debian/Ubuntu
 | **완료 선언 전 필수 검증** | `bash hooks/pre-completion-checklist.sh` |
 | 단독 E2E 스모크 테스트 | `bash tools/smoke-test.sh` |
 | HWPX 마커 검증 | `python3 tools/verify-hwpx-markers.py <hwpx_path> MARKER1 ...` |
+| 격리 골든 문서 품질 검사 | `bash scripts/run-golden-isolated.sh` |
 | 클라이언트 프로덕션 빌드 | `pnpm -C client build` |
 | 서버 syntax 체크 | `cd server && for f in index.js lib/*.js services/*.js routes/*.js; do node --check "$f"; done` |
+
+## 변경 이력 (Changelog)
+
+### 2026-09-27 — 문서 품질 CI와 검증 파일 보존
+
+- 골든 HWPX 검사에 날짜·금액 보존, 중복 문장, 원본 템플릿 안내문 누출 사례를 추가하고 CI에서 격리 서버로 실행합니다. 실행 사례가 0건이면 실패합니다. 생성 요청에 평가용 AI API 호출은 추가하지 않았습니다.
+- 테스트 출력과 작업 파일을 별도 경로로 분리하고, 테스트 중 실제 `server/.env` 쓰기를 차단했습니다. 개발 서버 시작 시에는 생성 파일 자동 정리를 실행하지 않습니다. 운영 모드의 정리 정책은 유지합니다.
+- 업로드 원문을 작성 자료로 취급하도록 프롬프트 경계를 명시하고 지시문 오염 회귀 테스트를 추가했습니다. 오래된 `v3/v4` 경로와 포트가 남은 작업 지침도 현재 구조로 정리했습니다.
+- 로컬 검증: 골든 4/4, 서버 125/125, 클라이언트 91/91, Python 49/49, 빌드 통과. 기존 생성 파일 3개와 `server/.env` 해시 보존을 확인했습니다. 변환기 부재로 HWP 변환 골든 사례 1건은 스킵했으며 원격 CI 실행과 실제 AI 모델의 지시문 대응은 별도 확인 대상입니다.
+
+### 2026-09-25 — rhwp 0.8.6
+
+- `@rhwp/core`를 0.8.6으로 정확히 고정하고 lockfile·ADR을 갱신했습니다. 브라우저 HWP/HWPX 파싱·미리보기·생성·다운로드 흐름을 로컬에서 확인했습니다. 한컴오피스에서 열기와 유료 AI 호출은 검증 범위에 포함되지 않았습니다.
+
+### 2026-09-19 — 보안·문서 무결성·비용 경계 수정
+
+- 생성 문서의 사용자별 소유권 검사, 설정 쓰기 권한, 인증·컨테이너 바인딩, 업로드·워커 자원 상한을 보강했습니다.
+- 다중 XML 구역과 필수 검증 실패를 명확히 거절하고, 초안 수정 후 이전 결과 다운로드를 차단했습니다. AI 스트림 장애 시 새 유료 생성을 자동 시작하지 않도록 했습니다. 상세 재현 및 범위는 [`docs/remediation-2026-09-19.md`](docs/remediation-2026-09-19.md)에 기록했습니다.
 
 ## 🔁 의존성 변경 후 필수 절차
 
@@ -142,7 +174,7 @@ bash tools/smoke-test.sh         # 정상성 재검증
 
 ## 🔗 참고
 
-- 문서 파싱/렌더링: [`@rhwp/core`](https://www.npmjs.com/package/@rhwp/core) (`0.7.17` exact pin — R2 규칙)
+- 문서 파싱/렌더링: [`@rhwp/core`](https://www.npmjs.com/package/@rhwp/core) (`0.8.6` exact pin — R2 규칙)
 - HWPX 빌더: [`scripts/build_hwpx.py`](./scripts/build_hwpx.py) (repo 내장)
 
 ## ⚖️ 라이선스

@@ -13,15 +13,23 @@ import { estimateUsage } from '../lib/usage.js'
 // providers, falling back to the static API key. See review BE-05.
 // userKey scopes the token lookup to the requesting user (SEC-1) — 'local' in
 // the no-login localhost mode.
-async function resolveApiKey(provider, providerKey, userKey = 'local') {
-  const oauthToken = await getValidAccessToken(provider, userKey, providerKey)
+async function resolveApiKey(provider, providerKey, userKey = 'local', signal) {
+  const oauthToken = await getValidAccessToken(provider, userKey, providerKey, { signal })
   return oauthToken || process.env[provider.envKey] || ''
 }
 
-function callProviderOnce({ providerKey, provider, apiKey, model }, prompt, { systemPrompt, jsonMode } = {}) {
+function callProviderOnce({ providerKey, provider, apiKey, model }, prompt, { systemPrompt, jsonMode, signal } = {}) {
   return providerKey === 'anthropic'
-    ? callAnthropic(provider, apiKey, prompt, { systemPrompt, model })
-    : callOpenAICompatible(provider, apiKey, prompt, { systemPrompt, model, jsonMode })
+    ? callAnthropic(provider, apiKey, prompt, { systemPrompt, model, signal })
+    : callOpenAICompatible(provider, apiKey, prompt, { systemPrompt, model, jsonMode, signal })
+}
+
+function throwIfAborted(signal) {
+  if (!signal?.aborted) return
+  const error = new Error('요청이 취소되었습니다.')
+  error.statusCode = 499
+  error.code = 'REQUEST_ABORTED'
+  throw error
 }
 
 // 요청 입력 강제변환의 단일 지점 (SPEC-P3-e). 세 생성 함수가 각자 흩뿌리던
@@ -44,7 +52,7 @@ function normalizeDraftInput(input) {
   }
 }
 
-export async function buildDraftWithAI(input, { onProgress, userKey = 'local' } = {}) {
+export async function buildDraftWithAI(input, { onProgress, userKey = 'local', signal } = {}) {
   // Optional progress sink for the streaming route (review B2). No-op for the
   // plain JSON endpoint. Kept best-effort — a throwing sink never breaks generation.
   const emit = (evt) => { try { onProgress?.(evt) } catch { /* ignore */ } }
@@ -60,7 +68,7 @@ export async function buildDraftWithAI(input, { onProgress, userKey = 'local' } 
 
   // SEC-2: 요청 body 의 키는 받지 않는다 — 키는 env(설정 UI가 .env 에 저장) 또는
   // 사용자별 OAuth 스토어에서만 온다. client 는 원래 생성 요청에 키를 싣지 않는다.
-  const apiKey = await resolveApiKey(provider, providerKey, userKey)
+  const apiKey = await resolveApiKey(provider, providerKey, userKey, signal)
   if (!provider.demo && !apiKey) {
     throw createHttpError(`API 키가 설정되지 않았습니다. 환경변수 ${provider.envKey}를 설정하거나 UI에서 직접 입력해 주세요.`, 401)
   }
@@ -92,10 +100,11 @@ export async function buildDraftWithAI(input, { onProgress, userKey = 'local' } 
         usage: null
       })
     }
-    return callProviderOnce(providerCall, prompt, { jsonMode: provider.jsonMode })
+    return callProviderOnce(providerCall, prompt, { jsonMode: provider.jsonMode, signal })
   }
 
-  let realUsage = null
+  const aggregateUsage = { inputTokens: 0, outputTokens: 0 }
+  let usageComplete = true
 
   const startedAt = Date.now()
   let attempts = 0
@@ -103,6 +112,7 @@ export async function buildDraftWithAI(input, { onProgress, userKey = 'local' } 
   let lastError = null
   let lastResponseText = ''
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    throwIfAborted(signal)
     attempts += 1
     emit({ phase: 'calling', attempt: attempts, provider: provider.label, model: chosenModel.id })
     let text
@@ -110,15 +120,26 @@ export async function buildDraftWithAI(input, { onProgress, userKey = 'local' } 
       const res = await callOnce()
       text = res.text
       lastResponseText = text
-      if (res.usage) realUsage = res.usage
+      const attemptUsage = estimateUsage({
+        promptText: prompt,
+        outputText: text,
+        usageFromApi: res.usage,
+        priceIn: 0,
+        priceOut: 0,
+        elapsedMs: 0
+      })
+      aggregateUsage.inputTokens += attemptUsage.estInputTokens
+      aggregateUsage.outputTokens += attemptUsage.estOutputTokens
+      if (!res.usage) usageComplete = false
     } catch (err) {
-      lastError = createHttpError(`AI 호출 실패: ${err.message}`, 502)
-      continue
+      record('ai_draft', { ok: false, ms: Date.now() - startedAt })
+      throw err
     }
     emit({ phase: 'parsing', attempt: attempts })
     const parsed = tryExtractJson(text)
     if (!parsed) {
       lastError = createHttpError('AI 응답에서 JSON을 추출할 수 없습니다.', 502)
+      throwIfAborted(signal)
       continue
     }
     try {
@@ -127,6 +148,7 @@ export async function buildDraftWithAI(input, { onProgress, userKey = 'local' } 
     } catch (err) {
       if (err instanceof ValidationError) {
         lastError = createHttpError(`AI 응답 형식 오류: ${err.message}`, 502)
+        throwIfAborted(signal)
         continue
       }
       throw err
@@ -141,7 +163,7 @@ export async function buildDraftWithAI(input, { onProgress, userKey = 'local' } 
   const usageEstimate = estimateUsage({
     promptText: prompt,
     outputText: lastResponseText,
-    usageFromApi: realUsage,
+    usageFromApi: aggregateUsage,
     priceIn: chosenModel.priceIn || 0,
     priceOut: chosenModel.priceOut || 0,
     elapsedMs
@@ -152,7 +174,8 @@ export async function buildDraftWithAI(input, { onProgress, userKey = 'local' } 
     attempts,
     estInputTokens: usageEstimate.estInputTokens,
     estOutputTokens: usageEstimate.estOutputTokens,
-    tokensMeasured: usageEstimate.tokensMeasured,
+    tokensMeasured: usageComplete,
+    usageComplete,
     estCostUsd: usageEstimate.estCostUsd,
     provider: provider.label,
     model: chosenModel.id
@@ -172,7 +195,7 @@ export async function buildDraftWithAI(input, { onProgress, userKey = 'local' } 
 // Regenerate the body of a single section (review PO-01, section-level regenerate).
 // Returns plain body text — no JSON wrapper — so the OpenAI-compatible path is
 // given a plain-text system prompt instead of the JSON-forcing default.
-export async function regenerateSectionWithAI(input, { userKey = 'local' } = {}) {
+export async function regenerateSectionWithAI(input, { userKey = 'local', signal } = {}) {
   const { heading, title, docType, companyName, goal, notes, sourceText, otherHeadings, providerKey } = normalizeDraftInput(input)
 
   if (!heading) throw createHttpError('섹션 제목이 비어 있습니다.', 422)
@@ -180,7 +203,7 @@ export async function regenerateSectionWithAI(input, { userKey = 'local' } = {})
   const provider = AI_PROVIDERS[providerKey]
   if (!provider) throw createHttpError(`지원하지 않는 AI 프로바이더입니다: ${providerKey}`, 400)
 
-  const apiKey = await resolveApiKey(provider, providerKey, userKey)
+  const apiKey = await resolveApiKey(provider, providerKey, userKey, signal)
   if (!provider.demo && !apiKey) throw createHttpError(`API 키가 설정되지 않았습니다. 환경변수 ${provider.envKey}를 설정하거나 UI에서 입력해 주세요.`, 401)
 
   const docLabel = labelForDocType(docType)
@@ -202,7 +225,12 @@ ${otherHeadings.length ? `다른 섹션(내용 중복 금지): ${otherHeadings.j
 - 다른 섹션과 내용 중복 금지. 마침표로 끝나는 완결 문장만.`
 
   const chosenModel = resolveModel(provider, input.model)
-  const res = await callProviderOnce({ providerKey, provider, apiKey, model: chosenModel.id }, prompt, { systemPrompt })
+  throwIfAborted(signal)
+  const res = await callProviderOnce(
+    { providerKey, provider, apiKey, model: chosenModel.id },
+    prompt,
+    { systemPrompt, signal }
+  )
 
   const body = String(res.text || '').trim()
   if (!body) throw createHttpError('AI가 빈 응답을 반환했습니다.', 502)

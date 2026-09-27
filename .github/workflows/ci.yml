@@ -59,3 +59,6 @@ jobs:
 
       - name: Python regression suite (R5/R6/NFC/escape/atomic-write)
         run: python -m pytest scripts/tests -q
+
+      - name: Isolated golden document quality and file preservation
+        run: bash scripts/run-golden-isolated.sh

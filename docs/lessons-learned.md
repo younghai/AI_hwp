@@ -8,6 +8,25 @@
 
 ---
 
+## 2026-09-25 — rhwp 0.8.6 검증용 dev 서버 기동이 `generated/` 산출물 24개를 영구 삭제
+
+### What happened
+- `@rhwp/core` 0.7.17→0.8.6 업그레이드 E2E를 위해 `pnpm run dev` 기동 → 서버 로그 `generated sweep {removed: 24}` → 9/19 작업 때 만든 `generated/*.hwpx|hwp` 전부 삭제(휴지통 아님). `docs/local-analysis-2026-09-18.md` 가 가리키던 `generated/로컬-실행-확인-보고서-…hwpx` 도 포함
+- 업그레이드 자체는 문제 없음 (ADR-0001 Update Log 2026-09-25)
+
+### Why
+- `server/lib/cleanup.js` 의 TTL sweep(BE-09)이 서버 기동 즉시 1회 돌고, 기본 `GENERATED_TTL_MS` 가 24시간 → 하루 넘은 산출물은 dev 서버를 켜는 순간 사라지는 설계. `generated/` 는 gitignore 대상이라 git으로도 복구 불가
+
+### Fix
+- 복구 불가. remediation 증적 일부(`owner-download.hwpx`, `multi-section-built.hwpx` 등)는 `.work/` 에 별도 보존돼 있음
+
+### Prevention
+- 남겨야 할 증적은 `generated/` 가 아니라 `.work/` 로 복사하고, 문서도 `.work/` 경로를 가리킬 것
+- 2026-09-27 수정 이후 개발 모드 시작 시 자동 정리는 실행하지 않음. 검증은 `bash scripts/run-golden-isolated.sh`로 출력·작업·환경 설정 경로를 분리하고 기존 파일과 `server/.env`의 전후 해시를 확인
+- 운영 모드에서는 보존 기간 정리가 계속 실행되므로 운영 백업·보존 정책을 별도로 적용
+
+---
+
 ## 2026-07-11 — 첫 CI 가동이 11초 만에 EACCES로 즉사 (.npmrc 맥 전용 절대경로)
 
 ### What happened

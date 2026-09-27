@@ -8,7 +8,7 @@ const ENV_KEY_BY_PROVIDER = {
   xai: 'XAI_API_KEY'
 }
 
-export function ProviderSettings({ open, providers, aiProvider, setAiProvider, refreshProviders, onClose }) {
+export function ProviderSettings({ open, providers, aiProvider, setAiProvider, settingsWritable = true, refreshProviders, onClose }) {
   const [aiApiKey, setAiApiKey] = useState('')
   const [testResult, setTestResult] = useState('')
   const [authMode, setAuthMode] = useState('apikey')
@@ -24,12 +24,14 @@ export function ProviderSettings({ open, providers, aiProvider, setAiProvider, r
   }, [open, onClose])
 
   if (!open) return null
+  const effectiveAuthMode = settingsWritable ? authMode : 'oauth'
 
   function envKeyFor(providerKey) {
     return ENV_KEY_BY_PROVIDER[providerKey]
   }
 
   async function handleApiKeyConnect(provider) {
+    if (!settingsWritable) return
     const envKey = envKeyFor(provider.key)
     if (!aiApiKey) { setTestResult('API 키를 입력해 주세요.'); return }
     setTestResult('연결 확인 중...')
@@ -56,6 +58,7 @@ export function ProviderSettings({ open, providers, aiProvider, setAiProvider, r
   }
 
   async function handleDisconnect(provider) {
+    if (!settingsWritable) return
     const envKey = envKeyFor(provider.key)
     const res = await fetch('/api/settings', {
       method: 'POST',
@@ -120,7 +123,11 @@ export function ProviderSettings({ open, providers, aiProvider, setAiProvider, r
           <button className="modal-close" type="button" aria-label="닫기" onClick={onClose}>×</button>
         </div>
         <div className="modal-body">
-          <p className="modal-desc">사용할 AI 프로바이더를 연결하세요. API 키 직접 입력 또는 OAuth 인증을 선택할 수 있습니다.</p>
+          <p className="modal-desc">
+            {settingsWritable
+              ? '사용할 AI 프로바이더를 연결하세요. API 키 직접 입력 또는 OAuth 인증을 선택할 수 있습니다.'
+              : <>API 키는 배포 환경에서 관리합니다.<br />지원되는 OAuth 연결을 사용할 수 있습니다.</>}
+          </p>
           <div className="oauth-provider-list">
             {providers.filter((p) => !p.demo).map((p) => {
               const isActive = aiProvider === p.key
@@ -137,13 +144,15 @@ export function ProviderSettings({ open, providers, aiProvider, setAiProvider, r
                         <button className="oauth-use-btn" type="button" onClick={() => setAiProvider(p.key)}>
                           {isActive ? '사용 중' : '사용'}
                         </button>
-                        <button className="oauth-reset-btn" type="button" onClick={() => handleDisconnect(p)}>
-                          연결 해제
-                        </button>
+                        {settingsWritable && (
+                          <button className="oauth-reset-btn" type="button" onClick={() => handleDisconnect(p)}>
+                            연결 해제
+                          </button>
+                        )}
                       </div>
                     ) : (
                       <button className="oauth-connect-btn" type="button" onClick={() => {
-                        setAiProvider(p.key); setAiApiKey(''); setTestResult(''); setAuthMode('apikey'); setOauthStep(0)
+                        setAiProvider(p.key); setAiApiKey(''); setTestResult(''); setAuthMode(settingsWritable ? 'apikey' : 'oauth'); setOauthStep(0)
                       }}>연결하기</button>
                     )}
                   </div>
@@ -151,18 +160,19 @@ export function ProviderSettings({ open, providers, aiProvider, setAiProvider, r
                     <div className="oauth-card-form">
                       <div className="auth-mode-tabs">
                         <button
-                          className={`auth-tab ${authMode === 'apikey' ? 'is-active' : ''}`}
+                          className={`auth-tab ${effectiveAuthMode === 'apikey' ? 'is-active' : ''}`}
                           type="button"
+                          disabled={!settingsWritable}
                           onClick={() => { setAuthMode('apikey'); setOauthStep(0); setTestResult('') }}
-                        >API 키 입력</button>
+                        >{settingsWritable ? 'API 키 입력' : 'API 키 · 배포 환경 관리'}</button>
                         <button
-                          className={`auth-tab ${authMode === 'oauth' ? 'is-active' : ''}`}
+                          className={`auth-tab ${effectiveAuthMode === 'oauth' ? 'is-active' : ''}`}
                           type="button"
                           onClick={() => { setAuthMode('oauth'); setOauthStep(1); setTestResult('') }}
                         >OAuth 인증</button>
                       </div>
 
-                      {authMode === 'apikey' && (
+                      {effectiveAuthMode === 'apikey' && (
                         <>
                           <input
                             type="password"
@@ -178,7 +188,7 @@ export function ProviderSettings({ open, providers, aiProvider, setAiProvider, r
                         </>
                       )}
 
-                      {authMode === 'oauth' && (
+                      {effectiveAuthMode === 'oauth' && (
                         <div className="oauth-login-section">
                           {p.oauthSupported ? (
                             <>
@@ -187,6 +197,8 @@ export function ProviderSettings({ open, providers, aiProvider, setAiProvider, r
                                 {oauthStep === 1 ? '로그인 진행 중...' : `${p.label} 계정으로 로그인`}
                               </button>
                             </>
+                          ) : !settingsWritable ? (
+                            <p className="oauth-login-desc">이 공급자는 현재 직접 연결할 수 없습니다. 배포 관리자에게 API 키 또는 지원되는 OAuth 연결 설정을 요청해 주세요.</p>
                           ) : (
                             <div className="oauth-not-available">
                               <p>OAuth 연결을 사용하려면 서버에 OAuth 자격증명을 설정해야 합니다.</p>
@@ -199,7 +211,7 @@ export function ProviderSettings({ open, providers, aiProvider, setAiProvider, r
  `# ${p.label}은 현재 OAuth를 지원하지 않습니다.\n# API 키 입력 방식을 사용해 주세요.`}
                                 </pre>
                               </div>
-                              <p className="oauth-fallback-hint">또는 "API 키 입력" 탭에서 직접 키를 입력할 수 있습니다.</p>
+                              {settingsWritable && <p className="oauth-fallback-hint">또는 "API 키 입력" 탭에서 직접 키를 입력할 수 있습니다.</p>}
                             </div>
                           )}
                         </div>

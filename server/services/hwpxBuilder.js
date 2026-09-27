@@ -26,6 +26,7 @@ await fs.mkdir(workDirectory, { recursive: true })
 const WORKER_ERROR_STATUS = {
   TEMPLATE_NOT_FOUND: 422,
   SECTIONS_PARSE_ERROR: 422,
+  UNSUPPORTED_SECTION_LAYOUT: 422,
   BUILD_FAILED: 500
 }
 
@@ -37,13 +38,27 @@ function parseWorkerError(stdout) {
     try {
       const parsed = JSON.parse(line.slice('HWPX_BUILD_ERROR '.length))
       if (parsed && typeof parsed.message === 'string') {
-        return { message: parsed.message, status: WORKER_ERROR_STATUS[parsed.error_code] || 500 }
+        return {
+          message: parsed.message,
+          status: WORKER_ERROR_STATUS[parsed.error_code] || 500,
+          code: parsed.error_code || 'HWPX_BUILD_FAILED'
+        }
       }
     } catch {
       /* fall through to generic */
     }
   }
-  return { message: 'HWPX 생성에 실패했습니다. 잠시 후 다시 시도해 주세요.', status: 500 }
+  return {
+    message: 'HWPX 생성에 실패했습니다. 잠시 후 다시 시도해 주세요.',
+    status: 500,
+    code: 'HWPX_BUILD_FAILED'
+  }
+}
+
+function codedHttpError(message, statusCode, code) {
+  const error = createHttpError(message, statusCode)
+  error.code = code
+  return error
 }
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47])
@@ -58,31 +73,36 @@ async function attachDiagramPngs(combined, diagramImages, workDirPath) {
   const written = []
   if (!Array.isArray(diagramImages) || !diagramImages.length) return written
 
-  const pngByIndex = new Map()
-  for (const img of diagramImages) {
-    const match = /^diagram-(\d+)\.png$/i.exec(img?.originalname || '')
-    if (!match || !img.buffer) continue
-    if (img.buffer.length > MAX_DIAGRAM_PNG_BYTES) continue
-    if (!img.buffer.subarray(0, 4).equals(PNG_SIGNATURE)) continue
-    const p = path.join(workDirPath, `${crypto.randomUUID()}-diagram.png`)
-    await fs.writeFile(p, img.buffer)
-    pngByIndex.set(Number(match[1]), p)
-    written.push(p)
-  }
-  if (pngByIndex.size) {
-    let dIdx = 0
-    for (const entry of combined) {
-      if (entry && entry._diagram === true) {
-        const p = pngByIndex.get(dIdx)
-        if (p) entry._pngPath = p
-        dIdx += 1
+  try {
+    const pngByIndex = new Map()
+    for (const img of diagramImages) {
+      const match = /^diagram-(\d+)\.png$/i.exec(img?.originalname || '')
+      if (!match || !img.buffer) continue
+      if (img.buffer.length > MAX_DIAGRAM_PNG_BYTES) continue
+      if (!img.buffer.subarray(0, 4).equals(PNG_SIGNATURE)) continue
+      const p = path.join(workDirPath, `${crypto.randomUUID()}-diagram.png`)
+      written.push(p)
+      await fs.writeFile(p, img.buffer)
+      pngByIndex.set(Number(match[1]), p)
+    }
+    if (pngByIndex.size) {
+      let dIdx = 0
+      for (const entry of combined) {
+        if (entry && entry._diagram === true) {
+          const p = pngByIndex.get(dIdx)
+          if (p) entry._pngPath = p
+          dIdx += 1
+        }
       }
     }
+    return written
+  } catch (error) {
+    for (const pngPath of written) await fs.unlink(pngPath).catch(() => {})
+    throw error
   }
-  return written
 }
 
-export async function buildHwpx({ title, sourceMode, sourceFile, diagramImages = [], rawSections, rawDiagrams, docType, docFields, edited = false }) {
+export async function buildHwpx({ title, sourceMode, sourceFile, diagramImages = [], rawSections, rawDiagrams, docType, docFields, edited = false, signal }) {
   if (!title) throw createHttpError('제목이 비어 있습니다.', 422)
 
   if (sourceFile) {
@@ -99,119 +119,140 @@ export async function buildHwpx({ title, sourceMode, sourceFile, diagramImages =
   let uploadedHwpPath = null
   let templateMode = 'generated'
   const sourceDocumentName = (sourceFile?.originalname || 'uploaded-document').normalize('NFC')
-
-  if (sourceFile && sourceFile.originalname.toLowerCase().endsWith('.hwpx')) {
-    // Uploaded original goes to the private work dir, never the served dir.
-    const uploadPath = path.join(workDirectory, `${crypto.randomUUID()}.hwpx`)
-    await fs.writeFile(uploadPath, sourceFile.buffer)
-    templatePath = uploadPath
-    templateMode = 'hwpx'
-  } else if (sourceFile && sourceFile.originalname.toLowerCase().endsWith('.hwp') && isHwpConverterAvailable()) {
-    uploadedHwpPath = path.join(workDirectory, `${crypto.randomUUID()}.hwp`)
-    await fs.writeFile(uploadedHwpPath, sourceFile.buffer)
-    const convertedPath = await convertHwpToHwpx(uploadedHwpPath, workDirectory)
-    if (convertedPath) {
-      templatePath = convertedPath
-      templateMode = 'converted-hwp'
-    }
-  }
-
-  if (!sourceFile && sourceMode === 'hwpx-template') {
-    throw createHttpError('HWPX 양식 기반으로 내보내려면 원본 파일이 필요합니다.', 422)
-  }
-
   let sectionsJsonPath = null
-  let diagramPngPaths = []
-  const combined = parseSectionsPayload(rawSections, rawDiagrams, {
-    onDiagramWarning: (err) => logger.warn({ err: err.message }, 'diagrams JSON parse failed — proceeding without diagrams')
-  })
-  if (combined) {
-    diagramPngPaths = await attachDiagramPngs(combined, diagramImages, workDirectory)
-    sectionsJsonPath = path.join(workDirectory, `${crypto.randomUUID()}-sections.json`)
-    await fs.writeFile(sectionsJsonPath, JSON.stringify(combined), 'utf-8')
-  }
-
   let docFieldsJsonPath = null
-  const resolvedFields = resolveDocFieldValues(docType, docFields)
-  if (resolvedFields.length) {
-    docFieldsJsonPath = path.join(workDirectory, `${crypto.randomUUID()}-docfields.json`)
-    await fs.writeFile(docFieldsJsonPath, JSON.stringify(resolvedFields), 'utf-8')
-  }
-
-  // Diagram embed report (review D2): the worker writes requested/embedded/skipped
-  // here so we can surface "N/M개 반영" and warn on silent drops.
+  let diagramPngPaths = []
+  let completed = false
   const reportJsonPath = path.join(workDirectory, `${crypto.randomUUID()}-report.json`)
 
-  const args = [
-    buildScript,
-    '--template', 'gonmun',
-    '--output', outputPath,
-    '--title', title,
-    '--source-document', sourceDocumentName,
-    '--report-json', reportJsonPath
-  ]
-  if (templatePath) args.push('--template-file', templatePath)
-  if (sectionsJsonPath) args.push('--sections-json', sectionsJsonPath)
-  if (docFieldsJsonPath) args.push('--doc-fields', docFieldsJsonPath)
-
-  // macOS: Homebrew의 libcairo 는 dyld 기본 검색 경로 밖에 있어
-  // cairosvg(다이어그램 PNG 변환)가 못 찾는다 → fallback 경로 주입
-  const pythonEnv = process.platform === 'darwin'
-    ? {
-        DYLD_FALLBACK_LIBRARY_PATH: ['/opt/homebrew/lib', '/usr/local/lib', process.env.DYLD_FALLBACK_LIBRARY_PATH]
-          .filter(Boolean)
-          .join(':')
-      }
-    : undefined
-
-  const buildStarted = Date.now()
-  let result
-  let diagramReport = null
   try {
-    result = await runProcess(pythonCmd, args, repoRoot, { env: pythonEnv })
+    if (sourceFile && sourceFile.originalname.toLowerCase().endsWith('.hwpx')) {
+      // Uploaded original goes to the private work dir, never the served dir.
+      const uploadPath = path.join(workDirectory, `${crypto.randomUUID()}.hwpx`)
+      templatePath = uploadPath
+      await fs.writeFile(uploadPath, sourceFile.buffer)
+      templateMode = 'hwpx'
+    } else if (sourceFile && sourceFile.originalname.toLowerCase().endsWith('.hwp') && isHwpConverterAvailable()) {
+      uploadedHwpPath = path.join(workDirectory, `${crypto.randomUUID()}.hwp`)
+      await fs.writeFile(uploadedHwpPath, sourceFile.buffer)
+      const convertedPath = await convertHwpToHwpx(uploadedHwpPath, workDirectory, { signal })
+      if (convertedPath) {
+        templatePath = convertedPath
+        templateMode = 'converted-hwp'
+      }
+    }
+
+    if (!sourceFile && sourceMode === 'hwpx-template') {
+      throw createHttpError('HWPX 양식 기반으로 내보내려면 원본 파일이 필요합니다.', 422)
+    }
+
+    const combined = parseSectionsPayload(rawSections, rawDiagrams, {
+      onDiagramWarning: (err) => logger.warn({ err: err.message }, 'diagrams JSON parse failed — proceeding without diagrams')
+    })
+    const requestedDiagramCount = combined?.filter((entry) => entry?._diagram === true).length || 0
+    if (combined) {
+      diagramPngPaths = await attachDiagramPngs(combined, diagramImages, workDirectory)
+      sectionsJsonPath = path.join(workDirectory, `${crypto.randomUUID()}-sections.json`)
+      await fs.writeFile(sectionsJsonPath, JSON.stringify(combined), 'utf-8')
+    }
+
+    const resolvedFields = resolveDocFieldValues(docType, docFields)
+    if (resolvedFields.length) {
+      docFieldsJsonPath = path.join(workDirectory, `${crypto.randomUUID()}-docfields.json`)
+      await fs.writeFile(docFieldsJsonPath, JSON.stringify(resolvedFields), 'utf-8')
+    }
+
+    // Diagram embed report (review D2): the worker writes requested/embedded/skipped
+    // here so we can surface "N/M개 반영" and warn on silent drops.
+    const args = [
+      buildScript,
+      '--template', 'gonmun',
+      '--output', outputPath,
+      '--title', title,
+      '--source-document', sourceDocumentName,
+      '--report-json', reportJsonPath
+    ]
+    if (templatePath) args.push('--template-file', templatePath)
+    if (sectionsJsonPath) args.push('--sections-json', sectionsJsonPath)
+    if (docFieldsJsonPath) args.push('--doc-fields', docFieldsJsonPath)
+
+    // macOS: Homebrew의 libcairo 는 dyld 기본 검색 경로 밖에 있어
+    // cairosvg(다이어그램 PNG 변환)가 못 찾는다 → fallback 경로 주입
+    const pythonEnv = process.platform === 'darwin'
+      ? {
+          DYLD_FALLBACK_LIBRARY_PATH: ['/opt/homebrew/lib', '/usr/local/lib', process.env.DYLD_FALLBACK_LIBRARY_PATH]
+            .filter(Boolean)
+            .join(':')
+        }
+      : undefined
+
+    const buildStarted = Date.now()
+    const result = await runProcess(pythonCmd, args, repoRoot, { env: pythonEnv, signal })
+    let diagramReport = null
     try {
       diagramReport = JSON.parse(await fs.readFile(reportJsonPath, 'utf-8'))
     } catch {
-      diagramReport = null // report is best-effort; absence never fails the build
+      diagramReport = null
+    }
+    record('hwpx_build', { ok: result.ok, ms: Date.now() - buildStarted })
+
+    if (!result.ok) {
+      // Clean up any partially-written output so it is never served (review PY-03).
+      await fs.unlink(outputPath).catch(() => {})
+      const { message, status, code } = parseWorkerError(result.stdout)
+      if (result.stderr) logger.error({ stderr: result.stderr.slice(0, 1200) }, 'build_hwpx worker failed')
+      throw codedHttpError(message, status, code)
+    }
+
+    if (requestedDiagramCount > 0 && (
+      !diagramReport ||
+      diagramReport.requestedCount !== requestedDiagramCount ||
+      diagramReport.embeddedCount !== requestedDiagramCount
+    )) {
+      throw codedHttpError(
+        '요청한 다이어그램을 문서에 모두 반영하지 못했습니다.',
+        422,
+        'HWPX_DIAGRAM_INCOMPLETE'
+      )
+    }
+
+    // Edit rate (review C4): on a successful build, `ok` counts drafts the user
+    // edited before building, `fail` counts unedited — so ok/total = edit rate, a
+    // signal of how often the AI's first output needs manual fixing.
+    record('draft_edited', { ok: Boolean(edited) })
+
+    // v4: 생성된 HWPX 에 대해 native + polaris 검증 실행.
+    // docType 이 지정되면 v4/specs/<docType>.json 으로 polaris 규칙 적용.
+    const validation = await validateHwpx(outputPath, { docType, signal })
+    if (!validation.ok) {
+      throw codedHttpError(
+        '생성된 문서가 형식 검증을 통과하지 못했습니다.',
+        500,
+        'HWPX_VALIDATION_FAILED'
+      )
+    }
+    const message = templateMode === 'converted-hwp'
+      ? '업로드한 HWP 양식을 HWPX로 변환해 새 문서를 생성했습니다.'
+      : templateMode === 'hwpx'
+        ? '업로드한 HWPX 양식을 기준으로 새 문서를 생성했습니다.'
+        : '업로드한 문서 내용을 바탕으로 기본 HWPX 양식의 새 문서를 생성했습니다.'
+
+    completed = true
+    return {
+      fileName: outputName,
+      downloadUrl: `/generated/${outputName}`,
+      message,
+      templateMode,
+      validation,
+      diagramReport
     }
   } finally {
-    if (templatePath) fs.unlink(templatePath).catch(() => {})
-    if (uploadedHwpPath) fs.unlink(uploadedHwpPath).catch(() => {})
-    if (sectionsJsonPath) fs.unlink(sectionsJsonPath).catch(() => {})
-    if (docFieldsJsonPath) fs.unlink(docFieldsJsonPath).catch(() => {})
-    fs.unlink(reportJsonPath).catch(() => {})
-    for (const p of diagramPngPaths) fs.unlink(p).catch(() => {})
-  }
-  record('hwpx_build', { ok: result.ok, ms: Date.now() - buildStarted })
-
-  if (!result.ok) {
-    // Clean up any partially-written output so it is never served (review PY-03).
-    await fs.unlink(outputPath).catch(() => {})
-    const { message, status } = parseWorkerError(result.stdout)
-    if (result.stderr) logger.error({ stderr: result.stderr.slice(0, 1200) }, 'build_hwpx worker failed')
-    throw createHttpError(message, status)
-  }
-
-  // Edit rate (review C4): on a successful build, `ok` counts drafts the user
-  // edited before building, `fail` counts unedited — so ok/total = edit rate, a
-  // signal of how often the AI's first output needs manual fixing.
-  record('draft_edited', { ok: Boolean(edited) })
-
-  // v4: 생성된 HWPX 에 대해 native + polaris 검증 실행.
-  // docType 이 지정되면 v4/specs/<docType>.json 으로 polaris 규칙 적용.
-  const validation = await validateHwpx(outputPath, { docType })
-  const message = templateMode === 'converted-hwp'
-    ? '업로드한 HWP 양식을 HWPX로 변환해 새 문서를 생성했습니다.'
-    : templateMode === 'hwpx'
-      ? '업로드한 HWPX 양식을 기준으로 새 문서를 생성했습니다.'
-      : '업로드한 문서 내용을 바탕으로 기본 HWPX 양식의 새 문서를 생성했습니다.'
-
-  return {
-    fileName: outputName,
-    downloadUrl: `/generated/${outputName}`,
-    message,
-    templateMode,
-    validation,
-    diagramReport
+    if (templatePath) await fs.unlink(templatePath).catch(() => {})
+    if (uploadedHwpPath) await fs.unlink(uploadedHwpPath).catch(() => {})
+    if (sectionsJsonPath) await fs.unlink(sectionsJsonPath).catch(() => {})
+    if (docFieldsJsonPath) await fs.unlink(docFieldsJsonPath).catch(() => {})
+    await fs.unlink(reportJsonPath).catch(() => {})
+    for (const pngPath of diagramPngPaths) await fs.unlink(pngPath).catch(() => {})
+    if (!completed) await fs.unlink(outputPath).catch(() => {})
   }
 }

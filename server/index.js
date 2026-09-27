@@ -11,13 +11,14 @@ import extractRouter from './routes/extract.js'
 import convertHwpRouter from './routes/convertHwp.js'
 import samplesRouter from './routes/samples.js'
 import historyRouter from './routes/history.js'
+import generatedRouter from './routes/generated.js'
 import metricsRouter from './routes/metrics.js'
 import googleAuthRouter from './routes/googleAuth.js'
 import { createAuthRouter } from './routes/auth.js'
 import { generatedDirectory } from './lib/paths.js'
 import { startGeneratedCleanup } from './lib/cleanup.js'
-import { requireSession } from './lib/authGuard.js'
-import { PORT, HOST, CLIENT_ORIGIN, OAUTH_REDIRECT_BASE } from './lib/config.js'
+import { assertSafeAuthConfiguration } from './lib/authGuard.js'
+import { PORT, HOST, CLIENT_ORIGIN, OAUTH_REDIRECT_BASE, IS_PRODUCTION } from './lib/config.js'
 import { logger } from './lib/logger.js'
 import {
   requestLogger,
@@ -25,6 +26,8 @@ import {
   authPageCsp,
   globalLimiter,
   costLimiter,
+  authLimiter,
+  configureProxy,
   COST_LIMITED_PATHS
 } from './lib/httpMiddleware.js'
 import { mountSpa } from './lib/spa.js'
@@ -32,15 +35,15 @@ import { mountSpa } from './lib/spa.js'
 // 부트스트랩: 미들웨어·라우터 장착만 한다 (SPEC-P3-d). 로깅/보안/제한의 내용은
 // lib/httpMiddleware.js, SPA 서빙은 lib/spa.js, 관측 라우트는 routes/metrics.js 소유.
 const app = express()
+assertSafeAuthConfiguration({ host: HOST })
+configureProxy(app)
 app.use(requestLogger())
 app.use(securityHeaders())
-app.use('/auth', authPageCsp())
+app.use('/auth', authLimiter, authPageCsp())
 app.use(cors({ origin: CLIENT_ORIGIN, methods: ['GET', 'POST'], credentials: true }))
 app.use(cookieParser())
 app.use(express.json({ limit: '3mb' }))
-// Generated documents may contain user content — gate them behind the session
-// in protected mode (no-op in local mode). See review BE-04.
-app.use('/generated', requireSession, express.static(generatedDirectory))
+app.use(generatedRouter)
 app.use('/api/', globalLimiter)
 for (const p of COST_LIMITED_PATHS) app.use(p, costLimiter)
 
@@ -56,7 +59,8 @@ app.use(metricsRouter)
 app.use(googleAuthRouter)
 app.use(createAuthRouter({ oauthBase: OAUTH_REDIRECT_BASE, clientOrigin: CLIENT_ORIGIN }))
 
-startGeneratedCleanup(generatedDirectory)
+// 개발/검증 기동으로 기존 문서를 지우지 않는다. 운영 환경에서만 보존 기간을 적용한다.
+if (IS_PRODUCTION) startGeneratedCleanup(generatedDirectory)
 mountSpa(app)
 
 app.listen(PORT, HOST, () => {

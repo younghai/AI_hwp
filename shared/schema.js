@@ -3,6 +3,8 @@
 // "생성은 엄격, 내보내기는 느슨" 하던 3중 계약 드리프트가 사라진다.
 // 의존성 0 (Zod 등 금지 — 프로젝트 no-framework 원칙).
 
+import { MAX_DIAGRAMS } from './limits.js'
+
 export class ValidationError extends Error {
   constructor(message, path) {
     super(message)
@@ -32,7 +34,10 @@ export function normalizeSection(raw, { requireBody = true, index = 0 } = {}) {
     throw new ValidationError(`sections[${index}] 가 객체가 아닙니다.`, `$.sections[${index}]`)
   }
   const heading = typeof raw.heading === 'string' ? raw.heading.trim() : ''
-  const body = typeof raw.body === 'string' ? raw.body.trim() : ''
+  if (typeof raw.body !== 'string') {
+    throw new ValidationError(`sections[${index}].body 는 문자열이어야 합니다.`, `$.sections[${index}].body`)
+  }
+  const body = raw.body.trim()
   if (!heading) {
     throw new ValidationError(`sections[${index}].heading 누락`, `$.sections[${index}].heading`)
   }
@@ -76,5 +81,8 @@ export function normalizeDiagram(spec) {
 
 export function normalizeDiagrams(raw) {
   const list = Array.isArray(raw) ? raw : []
+  if (list.length > MAX_DIAGRAMS) {
+    throw new ValidationError(`다이어그램은 최대 ${MAX_DIAGRAMS}개까지 사용할 수 있습니다.`, '$.diagrams')
+  }
   return list.map((spec) => normalizeDiagram(spec)).filter(Boolean)
 }

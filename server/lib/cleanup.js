@@ -2,13 +2,14 @@ import path from 'path'
 import fs from 'fs/promises'
 import { logger } from './logger.js'
 import { GENERATED_MAX_BYTES, GENERATED_TTL_MS } from './config.js'
+import { removeArtifactMetadata } from './artifacts.js'
 
 const SWEEP_INTERVAL_MS = 60 * 60 * 1000  // hourly
 
 // Prune the generated/ directory so a long-running deployment doesn't grow the
 // disk without bound (review BE-09). Deletes files older than TTL, then, if the
 // directory is still over the size cap, deletes oldest-first until under it.
-export async function sweepGenerated(dir, { now }) {
+export async function sweepGenerated(dir, { now, onRemoved = async () => {} }) {
   let names
   try {
     names = await fs.readdir(dir)
@@ -26,11 +27,15 @@ export async function sweepGenerated(dir, { now }) {
   }
 
   let removed = 0
+  const removeEntry = async (entry) => {
+    await fs.unlink(path.join(dir, entry.name))
+    await onRemoved(entry.name)
+    removed += 1
+  }
   const survivors = []
   for (const entry of entries) {
     if (now - entry.mtimeMs > GENERATED_TTL_MS) {
-      await fs.unlink(path.join(dir, entry.name)).catch(() => {})
-      removed += 1
+      await removeEntry(entry)
     } else {
       survivors.push(entry)
     }
@@ -42,9 +47,8 @@ export async function sweepGenerated(dir, { now }) {
     survivors.sort((a, b) => a.mtimeMs - b.mtimeMs)
     for (const entry of survivors) {
       if (total <= GENERATED_MAX_BYTES) break
-      await fs.unlink(path.join(dir, entry.name)).catch(() => {})
+      await removeEntry(entry)
       total -= entry.size
-      removed += 1
     }
   }
 
@@ -54,7 +58,7 @@ export async function sweepGenerated(dir, { now }) {
 // Start the recurring sweep. Caller passes a clock so the sweep is testable and
 // so the startup pass runs immediately. Timer is unref'd so it never blocks exit.
 export function startGeneratedCleanup(dir) {
-  const run = () => sweepGenerated(dir, { now: Date.now() })
+  const run = () => sweepGenerated(dir, { now: Date.now(), onRemoved: removeArtifactMetadata })
     .then((r) => { if (r.removed) logger.info({ removed: r.removed }, 'generated sweep') })
     .catch((err) => logger.error({ err: err.message }, 'generated sweep failed'))
   run()

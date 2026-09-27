@@ -33,8 +33,11 @@ describe('oauthTokens', () => {
 })
 
 describe('tokenOwnerKey', () => {
-  it('scopes by email, then id, then the local bucket', () => {
-    expect(tokenOwnerKey({ email: 'a@x.com', id: 'ignored' })).toBe('a@x.com')
+  it('scopes by stable id, then legacy email, then the local bucket', () => {
+    expect(tokenOwnerKey({ email: 'a@x.com', id: 'uid-1' })).toBe('uid-1')
+    expect(tokenOwnerKey({ email: 'renamed@x.com', id: 'uid-1' })).toBe('uid-1')
+    expect(tokenOwnerKey({ email: 'a@x.com', id: 'uid-2' })).not.toBe('uid-1')
+    expect(tokenOwnerKey({ email: 'legacy@x.com' })).toBe('legacy@x.com')
     expect(tokenOwnerKey({ id: 'uid-1' })).toBe('uid-1')
     expect(tokenOwnerKey(null)).toBe('local')
     expect(tokenOwnerKey(undefined)).toBe('local')

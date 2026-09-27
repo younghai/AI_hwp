@@ -42,8 +42,8 @@ export function ValidationPanel({ validation }) {
   const plainSummary = overallStatus === 'error'
     ? `한컴 오피스에서 열 때 문제가 될 수 있는 항목 ${validation.errorCount}건이 있습니다. 아래 상세를 확인해 주세요.`
     : overallStatus === 'warning'
-      ? `한컴 오피스에서 정상적으로 열립니다. 사소한 스타일 경고 ${validation.warningCount}건이 있지만 문서 사용에는 영향이 없습니다.`
-      : '한컴 오피스에서 정상적으로 열립니다. 모든 검증을 통과했습니다.'
+      ? `구조 검증에서 오류는 없고 경고 ${validation.warningCount}건이 있습니다. 상세 내용을 확인하고 한컴 오피스에서 최종 문서를 열어 검토해 주세요.`
+      : '설치된 검증기의 검사를 통과했습니다. 한컴 오피스에서 최종 문서를 열어 검토해 주세요.'
 
   function toggle(axis) {
     setExpanded((curr) => {
@@ -76,7 +76,7 @@ export function ValidationPanel({ validation }) {
       <p className="validation-plain">{plainSummary}</p>
 
       {total === 0 ? (
-        <p className="validation-empty">생성된 HWPX 가 모든 검증 축을 통과했습니다.</p>
+        <p className="validation-empty">실행된 검사에서 오류와 경고가 발견되지 않았습니다.</p>
       ) : (
         <>
         <p className="validation-detail-label">기술 상세 (선택)</p>

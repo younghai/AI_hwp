@@ -1,10 +1,10 @@
 import { Router } from 'express'
-import { AI_PROVIDERS, knownEnvKeys } from '../lib/providers-config.js'
-import { writeEnvFile } from '../lib/env.js'
+import { AI_PROVIDERS } from '../lib/providers-config.js'
+import { parseSettingsOverrides, writeEnvFile } from '../lib/env.js'
 import { sendError } from '../lib/errors.js'
 import { callAnthropic, callOpenAICompatible } from '../services/ai.js'
 import { isHwpConverterAvailable } from '../services/hwpConvert.js'
-import { requireSession, currentUser, tokenOwnerKey } from '../lib/authGuard.js'
+import { AUTH_MODE, requireSession, currentUser, tokenOwnerKey } from '../lib/authGuard.js'
 import { hasOAuthToken } from '../lib/oauthTokens.js'
 
 const router = Router()
@@ -23,21 +23,35 @@ router.get('/api/providers', (req, res) => {
     configured: val.demo ? true : (Boolean(process.env[val.envKey]) || hasOAuthToken(owner, key)),
     oauthSupported: Boolean(val.oauth && process.env[val.oauth?.clientIdEnv])
   }))
-  res.json({ ok: true, providers: list, capabilities: { hwpConvert: isHwpConverterAvailable() } })
+  res.json({
+    ok: true,
+    providers: list,
+    capabilities: {
+      hwpConvert: isHwpConverterAvailable(),
+      settingsWritable: AUTH_MODE === 'local'
+    }
+  })
 })
 
 router.post('/api/settings', requireSession, async (req, res) => {
+  if (AUTH_MODE === 'protected') {
+    return res.status(403).json({
+      ok: false,
+      code: 'SETTINGS_DEPLOYMENT_MANAGED',
+      error: '보호 모드의 API 키와 OAuth 설정은 배포 환경에서만 변경할 수 있습니다.'
+    })
+  }
   try {
-    const allowedKeys = knownEnvKeys()
-    const safeKeys = Object.fromEntries(
-      Object.entries(req.body || {}).filter(([k]) => allowedKeys.has(k))
-    )
+    const safeKeys = parseSettingsOverrides(req.body)
     await writeEnvFile(safeKeys)
     for (const [envName, value] of Object.entries(safeKeys)) {
       process.env[envName] = value
     }
     res.json({ ok: true, message: 'API 키가 저장되었습니다.' })
   } catch (error) {
+    if (error instanceof TypeError) {
+      return res.status(400).json({ ok: false, code: 'INVALID_SETTINGS', error: error.message })
+    }
     sendError(res, error)
   }
 })

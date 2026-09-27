@@ -2,25 +2,58 @@ import path from 'path'
 import { runProcess } from '../lib/utils.js'
 import { validateWithPolarisDvc } from './polarisValidator.js'
 import { repoRoot, scriptsDir, pythonCmd } from '../lib/paths.js'
+import { createHttpError } from '../lib/errors.js'
 
 const validatorScript = path.join(scriptsDir, 'validators', 'validate.py')
 
-async function runNativeValidator(hwpxPath) {
+function validationUnavailable() {
+  const error = createHttpError('문서 검증기를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.', 503)
+  error.code = 'HWPX_VALIDATION_UNAVAILABLE'
+  return error
+}
+
+function isViolation(value) {
+  return Boolean(
+    value &&
+    typeof value === 'object' &&
+    typeof value.axis === 'string' &&
+    typeof value.code === 'string' &&
+    (value.severity === 'error' || value.severity === 'warning') &&
+    typeof value.message === 'string'
+  )
+}
+
+async function runNativeValidator(hwpxPath, signal) {
+  const result = await runProcess(
+    pythonCmd,
+    [validatorScript, hwpxPath, '--format=json'],
+    repoRoot,
+    { timeoutMs: 15000, signal }
+  )
+  const raw = result.stdout.trim()
+  if (!raw) throw validationUnavailable()
+
+  let parsed
   try {
-    const result = await runProcess(pythonCmd, [validatorScript, hwpxPath, '--format=json'], repoRoot, { timeoutMs: 15000 })
-    const raw = result.stdout.trim()
-    if (!raw) return { violations: [], note: '검증기가 출력을 내지 않았습니다.' }
-    try {
-      const parsed = JSON.parse(raw)
-      return {
-        violations: (parsed.violations || []).map((v) => ({ ...v, source: 'v3-native' }))
-      }
-    } catch {
-      return { violations: [], note: `native 검증기 응답 파싱 실패: ${raw.slice(0, 120)}` }
-    }
-  } catch (err) {
-    return { violations: [], note: `native 검증기 실행 실패: ${err.message}` }
+    parsed = JSON.parse(raw)
+  } catch {
+    throw validationUnavailable()
   }
+  if (
+    !parsed ||
+    typeof parsed.ok !== 'boolean' ||
+    !Array.isArray(parsed.violations) ||
+    !parsed.violations.every(isViolation)
+  ) {
+    throw validationUnavailable()
+  }
+  const violations = parsed.violations.map((violation) => ({ ...violation, source: 'v3-native' }))
+  const hasErrors = violations.some((violation) => violation.severity === 'error')
+  if (parsed.ok === hasErrors) throw validationUnavailable()
+  const documentViolationExit = result.reason === 'exit 1' && hasErrors
+  if (!result.ok && !documentViolationExit) throw validationUnavailable()
+  if (result.ok && parsed.ok === false) throw validationUnavailable()
+  return { violations }
 }
 
 /**
@@ -34,15 +67,10 @@ async function runNativeValidator(hwpxPath) {
  *     engines: [{ name, available, violationCount, note? }]
  *   }
  */
-export async function validateHwpx(hwpxPath, { docType } = {}) {
+export async function validateHwpx(hwpxPath, { docType, signal } = {}) {
   const [native, polaris] = await Promise.all([
-    runNativeValidator(hwpxPath),
-    validateWithPolarisDvc(hwpxPath, { docType }).catch((err) => ({
-      engine: 'polaris-dvc',
-      available: false,
-      violations: [],
-      note: `polaris-dvc 실행 예외: ${err.message}`
-    }))
+    runNativeValidator(hwpxPath, signal),
+    validateWithPolarisDvc(hwpxPath, { docType, signal })
   ])
 
   const polarisViolations = (polaris.violations || []).map((v) => ({ ...v, source: 'polaris-dvc' }))
@@ -56,7 +84,7 @@ export async function validateHwpx(hwpxPath, { docType } = {}) {
     warningCount,
     violations,
     engines: [
-      { name: 'v3-native', available: true, violationCount: native.violations.length, note: native.note },
+      { name: 'v3-native', available: true, violationCount: native.violations.length },
       {
         name: 'polaris-dvc',
         available: !!polaris.available,

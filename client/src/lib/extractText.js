@@ -14,14 +14,15 @@ export function pickSourceText(flatText, mdResult) {
 }
 
 // POST /api/extract — 네트워크/파싱 실패는 null (호출측은 flat 폴백). 절대 throw 금지.
-export async function fetchServerExtract(file) {
+export async function fetchServerExtract(file, { signal } = {}) {
   try {
     const body = new FormData()
     body.append('file', file, file.name)
-    const res = await fetch('/api/extract', { method: 'POST', body, credentials: 'include' })
+    const res = await fetch('/api/extract', { method: 'POST', body, credentials: 'include', signal })
     if (!res.ok) return null
     return await res.json()
-  } catch {
+  } catch (error) {
+    if (error.name === 'AbortError') throw error
     return null
   }
 }

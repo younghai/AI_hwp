@@ -1,25 +1,11 @@
 #!/usr/bin/env bash
-# v3 골든 테스트 러너.
-#
-# 사용:
-#   bash v4/testdata/run-golden.sh                # 모든 케이스 실행
-#   bash v4/testdata/run-golden.sh 01-minimal-report  # 특정 케이스만
-#
-# 요구: dev 서버가 기동 중이어야 함 (`cd v3 && npm run dev`).
-# 동작:
-#   1. 각 케이스의 input.json 을 /api/export-hwpx 로 POST
-#   2. 다운로드한 HWPX 에 대해 expected.markers_present / markers_each_exact_count /
-#      template_leaks_forbidden / validation_error_count_max 기준으로 통과 여부 판정
-#   3. exit 0 (모두 통과) 또는 1 (하나라도 실패)
-#
-# polaris_dvc 의 testdata/golden/ 패턴에서 차용. 한컴 DVC 와 달리
-# expected HWPX 바이트 비교는 하지 않는다 (타임스탬프 기반 파일명 때문).
-
+# 서버에 결정적 샘플을 보내고 생성된 HWPX의 내용 품질을 검사한다.
+# 검증 환경과 기존 생성 파일을 분리하려면 scripts/run-golden-isolated.sh를 사용한다.
 set -u
-V3_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-CASES_DIR="$V3_ROOT/testdata/golden"
-SERVER_URL="${SERVER_URL:-http://127.0.0.1:8792}"
 
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CASES_DIR="$ROOT/testdata/golden"
+SERVER_URL="${SERVER_URL:-http://127.0.0.1:8792}"
 FILTER="${1:-}"
 FAILED=0
 TOTAL=0
@@ -29,148 +15,76 @@ run_case() {
     local case_dir="$1"
     local name
     name="$(basename "$case_dir")"
-    if [ -n "$FILTER" ] && [ "$name" != "$FILTER" ]; then
-        return 0
-    fi
+    if [ -n "$FILTER" ] && [ "$name" != "$FILTER" ]; then return; fi
     local input_json="$case_dir/input.json"
-    if [ ! -f "$input_json" ]; then
-        echo "  ⊘ $name — input.json 없음, 스킵"
-        return 0
-    fi
+    if [ ! -f "$input_json" ]; then return; fi
 
     local requires_converter
-    requires_converter=$(python3 -c "import json; d=json.load(open('$input_json')); print('1' if d['request'].get('requiresConverter') else '')")
-    if [ -n "$requires_converter" ]; then
-        if [ ! -f "$V3_ROOT/vendor/hwpconverter/hwpConverter.jar" ] || ! java -version >/dev/null 2>&1; then
-            echo "  ⊘ $name — converter 없음, 스킵"
-            return 0
-        fi
+    requires_converter=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("1" if d["request"].get("requiresConverter") else "")' "$input_json")
+    if [ -n "$requires_converter" ] && { [ ! -f "$ROOT/vendor/hwpconverter/hwpConverter.jar" ] || ! java -version >/dev/null 2>&1; }; then
+        echo "  ⊘ $name — converter 없음, 스킵"
+        return
     fi
 
     TOTAL=$((TOTAL + 1))
-    echo ""
     echo "── case: $name ──"
+    local tmp
+    tmp="$(mktemp -d)"
 
-    local tmp; tmp="$(mktemp -d)"
-    trap "rm -rf '$tmp'" RETURN
-
-    # input.json 파싱
     local title toc sections diagrams template doctype docfields
-    title=$(python3 -c "import json; d=json.load(open('$input_json')); print(d['request']['title'])")
-    toc=$(python3 -c "import json; d=json.load(open('$input_json')); print('\n'.join(d['request']['toc']))")
-    sections=$(python3 -c "import json; d=json.load(open('$input_json')); print(json.dumps(d['request']['sections'], ensure_ascii=False))")
-    diagrams=$(python3 -c "import json; d=json.load(open('$input_json')); print(json.dumps(d['request'].get('diagrams', []), ensure_ascii=False))")
-    template=$(python3 -c "import json; d=json.load(open('$input_json')); print(d['request']['templateRelPath'])")
-    doctype=$(python3 -c "import json; d=json.load(open('$input_json')); print(d['request'].get('docType',''))")
-    docfields=$(python3 -c "import json; d=json.load(open('$input_json')); v=d['request'].get('docFields'); print(json.dumps(v, ensure_ascii=False) if v else '')")
+    title=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["request"]["title"])' "$input_json")
+    toc=$(python3 -c 'import json,sys; print("\n".join(json.load(open(sys.argv[1]))["request"]["toc"]))' "$input_json")
+    sections=$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["request"]["sections"], ensure_ascii=False))' "$input_json")
+    diagrams=$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["request"].get("diagrams", []), ensure_ascii=False))' "$input_json")
+    template=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["request"]["templateRelPath"])' "$input_json")
+    doctype=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["request"].get("docType", ""))' "$input_json")
+    docfields=$(python3 -c 'import json,sys; v=json.load(open(sys.argv[1]))["request"].get("docFields"); print(json.dumps(v, ensure_ascii=False) if v else "")' "$input_json")
 
     local extra_args=()
     [ -n "$doctype" ] && extra_args+=(-F "docType=$doctype")
     [ -n "$docfields" ] && extra_args+=(-F "docFields=$docfields")
+    for png in "$case_dir"/diagram-*.png; do
+        if [ -f "$png" ]; then
+            local filename
+            filename="$(basename "$png")"
+            extra_args+=(-F "diagramImages=@$png;filename=$filename;type=image/png")
+        fi
+    done
 
-    # POST
-    curl -sS -X POST "$SERVER_URL/api/export-hwpx" \
-        -F "title=$title" \
-        -F "toc=$toc" \
-        -F "sections=$sections" \
-        -F "diagrams=$diagrams" \
-        -F "sourceMode=hwpx-template" \
-        ${extra_args[@]+"${extra_args[@]}"} \
-        -F "sourceFile=@$V3_ROOT/$template" > "$tmp/resp.json"
-
-    local ok
-    ok=$(python3 -c "import json; print(json.load(open('$tmp/resp.json')).get('ok', False))")
-    if [ "$ok" != "True" ]; then
-        echo "  ✗ API 응답 ok=false"
+    if ! curl --fail-with-body -sS -X POST "$SERVER_URL/api/export-hwpx" \
+        -F "title=$title" -F "toc=$toc" -F "sections=$sections" \
+        -F "diagrams=$diagrams" -F "sourceMode=hwpx-template" \
+        ${extra_args[@]+"${extra_args[@]}"} -F "sourceFile=@$ROOT/$template" > "$tmp/resp.json"; then
+        echo "  ✗ API 요청 실패 ($tmp)"
         cat "$tmp/resp.json"
         FAILED=$((FAILED + 1))
-        return 1
+        return
     fi
 
     local url
-    url=$(python3 -c "import json; print(json.load(open('$tmp/resp.json'))['downloadUrl'])")
-    curl -sS "$SERVER_URL$url" -o "$tmp/out.hwpx"
-
-    # 판정
-    python3 - "$input_json" "$tmp/resp.json" "$tmp/out.hwpx" <<'PYEOF'
-import json, sys, zipfile, xml.etree.ElementTree as ET
-input_json, resp_json, hwpx = sys.argv[1], sys.argv[2], sys.argv[3]
-exp = json.load(open(input_json))['expected']
-resp = json.load(open(resp_json))
-
-# HWPX 본문 텍스트 추출
-HP = 'http://www.hancom.co.kr/hwpml/2011/paragraph'
-texts = []
-bindata_count = 0
-with zipfile.ZipFile(hwpx) as z:
-    bindata_count = sum(1 for name in z.namelist() if name.startswith('BinData/'))
-    for name in z.namelist():
-        if name.startswith('Contents/section') and name.endswith('.xml'):
-            root = ET.fromstring(z.read(name))
-            for t in root.iter(f'{{{HP}}}t'):
-                if t.text and t.text.strip():
-                    texts.append(t.text.strip())
-full = '\n'.join(texts)
-
-errors = []
-
-# 1. markers_present — 각각 exact_count 만큼 있는가
-want_count = exp.get('markers_each_exact_count', 1)
-for m in exp.get('markers_present', []):
-    c = full.count(m)
-    if c != want_count:
-        errors.append(f"marker '{m}' expected {want_count}x, got {c}x")
-
-# 2. template_leaks_forbidden — 하나도 없어야 함
-for leak in exp.get('template_leaks_forbidden', []):
-    c = full.count(leak)
-    if c > 0:
-        errors.append(f"template leak '{leak}' appears {c}x (should be 0)")
-
-# 3. validation_error_count_max
-v = resp.get('validation', {})
-max_err = exp.get('validation_error_count_max', 0)
-actual = v.get('errorCount', 0)
-if actual > max_err:
-    errors.append(f"validation errors {actual} > max {max_err}")
-
-# 4. bindata_min_count — optional embedded asset floor
-if 'bindata_min_count' in exp:
-    min_bindata = exp['bindata_min_count']
-    if bindata_count < min_bindata:
-        errors.append(f"BinData entries {bindata_count} < min {min_bindata}")
-
-if errors:
-    print("  ✗ 실패:")
-    for e in errors: print(f"     - {e}")
-    sys.exit(1)
-else:
-    print("  ✓ 통과")
-    sys.exit(0)
-PYEOF
-
-    if [ $? -eq 0 ]; then
+    if ! url=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d.get("ok"); print(d["downloadUrl"])' "$tmp/resp.json"); then
+        echo "  ✗ API 응답 실패 ($tmp)"
+        FAILED=$((FAILED + 1))
+        return
+    fi
+    if ! curl -fsS "$SERVER_URL$url" -o "$tmp/out.hwpx"; then
+        echo "  ✗ 다운로드 실패 ($tmp)"
+        FAILED=$((FAILED + 1))
+        return
+    fi
+    if python3 "$ROOT/testdata/grade_hwpx.py" "$input_json" "$tmp/resp.json" "$tmp/out.hwpx"; then
         PASSED=$((PASSED + 1))
     else
         FAILED=$((FAILED + 1))
+        echo "  재현 자료: $tmp"
     fi
-    rm -rf "$tmp"
-    trap - RETURN
 }
 
-echo "=== v3 Golden Test ==="
+echo "=== Golden document quality ==="
 echo "server: $SERVER_URL"
-
 for case_dir in "$CASES_DIR"/*/; do
-    run_case "$case_dir"
+    [ -d "$case_dir" ] && run_case "$case_dir"
 done
 
-echo ""
-echo "────────────────────────────"
-if [ "$FAILED" -eq 0 ]; then
-    echo -e "\033[32m✓ 모두 통과 ($PASSED / $TOTAL)\033[0m"
-    exit 0
-else
-    echo -e "\033[31m✗ $FAILED 건 실패 ($PASSED / $TOTAL 통과)\033[0m"
-    exit 1
-fi
+echo "실행 ${TOTAL}건, 통과 ${PASSED}건, 실패 ${FAILED}건"
+if [ "$TOTAL" -eq 0 ] || [ "$FAILED" -ne 0 ]; then exit 1; fi

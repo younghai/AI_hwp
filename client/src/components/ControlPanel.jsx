@@ -10,6 +10,7 @@ export function ControlPanel({
   sourceInsight,
   docType, setDocType,
   docFields = {}, setDocField,
+  onExportInputsChange,
   companyName, setCompanyName,
   targetTitle, setTargetTitle,
   goal, setGoal,
@@ -25,6 +26,9 @@ export function ControlPanel({
   const hasFile = Boolean(sourceFile)
   const isTemplateMode = sourceInsight.mode === 'hwpx-template'
   const bannerVariant = isTemplateMode || hwpConvertAvailable ? 'template' : 'source'
+  const diagramIncomplete = Boolean(
+    exportState.diagramReport && exportState.diagramReport.embeddedCount < exportState.diagramReport.requestedCount
+  )
 
   return (
     <section className="control-column">
@@ -62,7 +66,10 @@ export function ControlPanel({
         )}
         <label>
           <span>문서 유형</span>
-          <select value={docType} onChange={(e) => setDocType(e.target.value)}>
+          <select value={docType} onChange={(e) => {
+            setDocType(e.target.value)
+            onExportInputsChange?.()
+          }}>
             {DOC_TYPES.map((opt) => (
               <option key={opt.value} value={opt.value}>{opt.label}</option>
             ))}
@@ -74,7 +81,10 @@ export function ControlPanel({
             <span>{field.label}</span>
             <input
               value={docFields[field.key] || ''}
-              onChange={(e) => setDocField(field.key, e.target.value)}
+              onChange={(e) => {
+                setDocField(field.key, e.target.value)
+                onExportInputsChange?.()
+              }}
               placeholder={field.placeholder}
             />
           </label>
@@ -160,6 +170,11 @@ export function ControlPanel({
           <a className="download-link" href={exportState.url} download={exportState.fileName}>
             {exportState.fileName} 다운로드
           </a>
+        )}
+        {diagramIncomplete && (
+          <p className="status-message" role="alert">
+            다이어그램 {exportState.diagramReport.embeddedCount}/{exportState.diagramReport.requestedCount}개만 반영되어 다운로드를 차단했습니다. 누락된 다이어그램을 제거하거나 다시 생성해 주세요.
+          </p>
         )}
         <p className="status-message">{parseStatus}</p>
       </div>

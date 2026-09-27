@@ -8,9 +8,19 @@ import { logger } from './logger.js'
 // 무엇을 어떻게 기록/보호/제한하는지는 이 모듈이 소유한다.
 
 // Structured request logging with a per-request id; skip the noisy health poll.
-export function requestLogger() {
+export function requestLogger({ log = logger } = {}) {
   return pinoHttp({
-    logger,
+    logger: log,
+    serializers: {
+      req: (req) => ({
+        id: req.id,
+        method: req.method,
+        url: req.url?.split('?')[0],
+        remoteAddress: req.remoteAddress,
+        remotePort: req.remotePort
+      }),
+      res: (res) => ({ statusCode: res.statusCode })
+    },
     genReqId: (req) => req.headers['x-request-id'] || crypto.randomUUID(),
     autoLogging: { ignore: (req) => req.url === '/api/health' }
   })
@@ -65,11 +75,17 @@ export const globalLimiter = rateLimit({
 })
 
 export const costLimiter = rateLimit({ ...jsonLimit('AI 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.'), max: 30 })
+export const authLimiter = rateLimit({ ...jsonLimit('인증 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.'), max: 60 })
+
+export function configureProxy(app, hops = process.env.TRUST_PROXY_HOPS) {
+  if (hops == null || hops === '') return
+  if (!/^[1-9][0-9]?$/.test(hops)) throw new Error('TRUST_PROXY_HOPS는 1~99 사이의 신뢰할 프록시 수여야 합니다.')
+  app.set('trust proxy', Number(hops))
+}
 
 // AI 호출·워커 spawn 등 비용이 큰 라우트 — costLimiter 적용 대상.
 export const COST_LIMITED_PATHS = [
   '/api/generate-draft',
-  '/api/generate-draft/stream',
   '/api/regenerate-section',
   '/api/export-hwpx',
   '/api/extract',

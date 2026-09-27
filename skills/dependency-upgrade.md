@@ -11,21 +11,25 @@
 
 1. 업그레이드 제안 전에 ADR/lessons-learned 확인
    ```bash
-   grep -r '<package-name>' v4/docs/
+   rg -n '<package-name>' docs/ client/package.json pnpm-lock.yaml
    ```
 
-2. 임시 브랜치에서만 시도
+2. 현재 작업을 보존한 채 변경 범위 기록
    ```bash
-   git checkout -b deps-bump-<package>-<version>
-   npm install <package>@<version> --workspace v4/client
+   git status --short
+   git diff -- client/package.json pnpm-lock.yaml
+   pnpm -C client add --save-exact <package>@<version>
    ```
+   다른 변경이 있는 파일을 `git checkout`, `git restore`, `reset`으로 되돌리지 않는다.
 
-3. Full smoke + 브라우저 수동 테스트
+3. 격리된 골든 검사 + 실제 화면 수동 테스트
    ```bash
-   bash v3/skills/dev-server-restart.md  # (재시작 절차)
-   bash v4/tools/smoke-test.sh
+   bash hooks/post-deps-change.sh
+   bash scripts/run-golden-isolated.sh
    # 브라우저 하드 리프레시 + 실제 업로드 → 생성 → 다운로드 → 한컴에서 열기
    ```
+   브라우저 검증용 dev 서버도 `skills/dev-server-restart.md`의 격리 환경변수를
+   사용한다. 검증 전후 기존 `generated/`와 `server/.env`가 그대로여야 한다.
 
 4. 성공 시
    - `package.json` 에 **exact pin** (`"<version>"` — `^`, `~` 금지)
@@ -33,16 +37,19 @@
    - `docs/lessons-learned.md` 에 경험 기록
 
 5. 실패 시
-   - 롤백: `git checkout -- package.json && rm -rf v3/node_modules/@rhwp v4/client/node_modules/@rhwp && npm install`
+   - 먼저 `git diff -- client/package.json pnpm-lock.yaml`로 이번 변경만 식별한다.
+   - 기존 사용자 변경을 보존한 채 이번 의존성 변경만 역패치하고 `pnpm install`한다.
+   - `git checkout`, `git restore`, 광범위한 `rm -rf`로 dirty worktree를 덮어쓰지 않는다.
    - `docs/lessons-learned.md` 에 실패 원인 기록 → 다음에 같은 시도 반복 금지
 
 ## 롤백 체크리스트 (rhwp 0.7.3 → 0.7.2 실패 케이스 기준)
 
-- [ ] `package.json` 롤백
-- [ ] `npm install` 로 이전 버전 재설치
-- [ ] **모든 location** 에서 stale `@rhwp` 제거 (workspace 는 client OR 루트 양쪽에 있을 수 있음)
-- [ ] Vite cache 삭제 (`rm -rf v3/*/node_modules/.vite`)
+- [ ] `client/package.json` 의 이번 변경만 역패치
+- [ ] `pnpm install` 로 lockfile/설치 상태 복원
+- [ ] `pnpm -C client why @rhwp/core` 로 해석되는 버전 확인
+- [ ] `bash hooks/post-deps-change.sh` 로 이 repo 프로세스와 Vite cache만 정리
 - [ ] dev 서버 재시작
 - [ ] 브라우저 하드 리프레시
-- [ ] `smoke-test.sh` PASS
+- [ ] `bash tools/smoke-test.sh` PASS
+- [ ] `scripts/run-golden-isolated.sh` PASS 및 기존 생성 파일/`server/.env` 해시 보존
 - [ ] `docs/lessons-learned.md` 업데이트

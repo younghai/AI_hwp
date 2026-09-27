@@ -93,7 +93,7 @@ function normalizePolarisViolation(raw) {
  *   enableSchema: true 면 --enable-schema 추가 (기본 off — 한컴 정식 포맷만 체크)
  *   dvcStrict: 기본 true — 한컴 DVC 와 바이트 호환 모드
  */
-export async function validateWithPolarisDvc(hwpxPath, { docType, enableSchema = false, dvcStrict = true } = {}) {
+export async function validateWithPolarisDvc(hwpxPath, { docType, enableSchema = false, dvcStrict = true, signal } = {}) {
   const avail = await checkBinary()
   if (!avail.ok) {
     return {
@@ -109,8 +109,16 @@ export async function validateWithPolarisDvc(hwpxPath, { docType, enableSchema =
   if (enableSchema) args.push('--enable-schema')
   args.push(hwpxPath)
 
-  const result = await runProcess(binPath, args, repoRoot, { timeoutMs: 15000 })
+  const result = await runProcess(binPath, args, repoRoot, { timeoutMs: 15000, signal })
   const raw = result.stdout.trim()
+  if (!raw) {
+    return {
+      engine: 'polaris-dvc',
+      available: false,
+      reason: 'no validation report',
+      violations: []
+    }
+  }
   let rawViolations = []
   try {
     const parsed = JSON.parse(raw || '[]')
@@ -118,9 +126,9 @@ export async function validateWithPolarisDvc(hwpxPath, { docType, enableSchema =
   } catch {
     return {
       engine: 'polaris-dvc',
-      available: true,
+      available: false,
       violations: [],
-      note: `polaris-dvc 응답 JSON 파싱 실패: ${raw.slice(0, 120)}`
+      reason: 'invalid validation report'
     }
   }
   const violations = rawViolations.map(normalizePolarisViolation)

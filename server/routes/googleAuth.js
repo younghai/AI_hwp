@@ -1,9 +1,9 @@
 import { Router } from 'express'
 import crypto from 'crypto'
 import { createSession, getSession, destroySession } from '../lib/session.js'
-import { createTtlStore } from '../lib/ttlStore.js'
+import { createOAuthStateStore, oauthCorrelationCookieName } from '../lib/oauth.js'
 import { popupResultPage } from '../lib/popupPage.js'
-import { CLIENT_ORIGIN, OAUTH_REDIRECT_BASE, IS_PRODUCTION, SESSION_COOKIE } from '../lib/config.js'
+import { AUTH_MODE, CLIENT_ORIGIN, OAUTH_REDIRECT_BASE, IS_PRODUCTION, SESSION_COOKIE } from '../lib/config.js'
 import { logger } from '../lib/logger.js'
 
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || ''
@@ -28,6 +28,7 @@ const CLIENT_SECRET_CONFIGURED = !isPlaceholderCredential(GOOGLE_CLIENT_SECRET)
 // bypass (review BE-08). Only allowed when not production AND real OAuth is
 // unconfigured (i.e. genuinely a local dev box).
 const ALLOW_MOCK = !IS_PRODUCTION
+  && AUTH_MODE === 'local'
   && (!CLIENT_ID_CONFIGURED || !CLIENT_SECRET_CONFIGURED)
 
 // Session cookie flags. `secure` in production (HTTPS-only). `sameSite: 'lax'`
@@ -44,7 +45,14 @@ function cookieOptions(extra = {}) {
 }
 
 const STATE_TTL_MS = 10 * 60 * 1000
-const googleStates = createTtlStore(STATE_TTL_MS)
+const googleStates = createOAuthStateStore({ ttlMs: STATE_TTL_MS, maxEntries: 2_000 })
+
+function stateCookieOptions(includeMaxAge = true) {
+  return cookieOptions({
+    path: '/auth/google/callback',
+    ...(includeMaxAge ? { maxAge: STATE_TTL_MS } : { maxAge: undefined })
+  })
+}
 
 function resultPage(success, message) {
   return popupResultPage({
@@ -98,7 +106,11 @@ router.get('/auth/google', (_req, res) => {
     return res.status(200).send(mockLoginPage())
   }
   const state = crypto.randomBytes(16).toString('hex')
-  googleStates.set(state, true)
+  const correlation = crypto.randomBytes(32).toString('hex')
+  if (!googleStates.remember(state, 'google', { correlation, ownerKey: 'google-login' })) {
+    return res.status(503).send(resultPage(false, '로그인 요청이 많습니다. 잠시 후 다시 시도해 주세요.'))
+  }
+  res.cookie(oauthCorrelationCookieName('google', state), correlation, stateCookieOptions())
 
   const redirectUri = `${OAUTH_REDIRECT_BASE}/auth/google/callback`
   const params = new URLSearchParams({
@@ -113,12 +125,17 @@ router.get('/auth/google', (_req, res) => {
 
 router.get('/auth/google/callback', async (req, res) => {
   const { code, state, error } = req.query
+  const cookieName = oauthCorrelationCookieName('google', state)
+  const correlation = cookieName ? req.cookies?.[cookieName] : null
+  const saved = googleStates.consume(state, { correlation, ownerKey: 'google-login' })
+  if (cookieName) res.clearCookie(cookieName, stateCookieOptions(false))
+  if (!saved) {
+    return res.send(resultPage(false, '잘못된 인증 요청이거나 세션이 만료되었습니다.'))
+  }
   if (error) {
     return res.send(resultPage(false, `인증 거부: ${error}`))
   }
-  if (!state || !googleStates.take(state)) {
-    return res.send(resultPage(false, '잘못된 인증 요청이거나 세션이 만료되었습니다.'))
-  }
+  if (!code) return res.send(resultPage(false, '인증 코드가 없습니다.'))
 
   const redirectUri = `${OAUTH_REDIRECT_BASE}/auth/google/callback`
   try {
@@ -147,11 +164,14 @@ router.get('/auth/google/callback', async (req, res) => {
     }
 
     const user = {
+      id: userData.id,
       email: userData.email,
       name: userData.name,
       picture: userData.picture
     }
+    if (!user.id || !user.email) return res.send(resultPage(false, 'Google 계정 식별 정보를 확인하지 못했습니다.'))
     const sid = createSession(user)
+    if (!sid) return res.status(503).send(resultPage(false, '로그인 세션이 가득 찼습니다. 잠시 후 다시 시도해 주세요.'))
     res.cookie(SESSION_COOKIE, sid, cookieOptions())
     res.send(resultPage(true, `${user.name || user.email}님, 환영합니다!`))
   } catch (err) {
@@ -163,8 +183,9 @@ if (ALLOW_MOCK) {
   router.get('/auth/google/mock', (req, res) => {
     const email = String(req.query.email || 'developer@localhost').trim()
     const name = String(req.query.name || '개발자').trim()
-    const user = { email, name, picture: '' }
+    const user = { id: `mock:${email.toLowerCase()}`, email, name, picture: '' }
     const sid = createSession(user)
+    if (!sid) return res.status(503).send(resultPage(false, '로그인 세션이 가득 찼습니다. 잠시 후 다시 시도해 주세요.'))
     res.cookie(SESSION_COOKIE, sid, cookieOptions())
     res.send(resultPage(true, `${name} (${email})님, Mock 로그인 완료!`))
   })

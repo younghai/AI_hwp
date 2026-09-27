@@ -4,6 +4,8 @@ import path from 'path'
 import { sendError, createHttpError } from '../lib/errors.js'
 import { requireSession } from '../lib/authGuard.js'
 import { generatedDirectory } from '../lib/paths.js'
+import { artifactOwnerId, authorizeArtifact, registerArtifact } from '../lib/artifacts.js'
+import { requestAbortSignal } from '../lib/requestAbort.js'
 import { convertHwpxToHwp, isHwpConverterAvailable } from '../services/hwpConvert.js'
 
 const router = Router()
@@ -40,16 +42,20 @@ router.post('/api/convert-hwp', requireSession, async (req, res) => {
       throw createHttpError('HWPX 파일만 HWP로 변환할 수 있습니다.', 400)
     }
 
-    const inputPath = path.join(generatedDirectory, fileName)
-    const inputExists = await pathExists(inputPath)
-    if (!inputExists) {
+    const sourceArtifact = await authorizeArtifact(fileName, req.user)
+    if (!sourceArtifact) {
       throw createHttpError('변환할 HWPX 파일을 찾을 수 없습니다.', 404)
     }
+    const inputPath = sourceArtifact.filePath
+    const ownerId = artifactOwnerId(req.user)
+    if (!ownerId) throw createHttpError('문서 소유자를 확인할 수 없습니다.', 401)
 
     const hwpName = fileName.replace(/\.hwpx$/, '.hwp')
     const outputPath = path.join(generatedDirectory, hwpName)
     const cached = await pathExists(outputPath)
     if (cached) {
+      const cachedArtifact = await authorizeArtifact(hwpName, req.user)
+      if (!cachedArtifact) throw createHttpError('변환된 HWP 파일을 찾을 수 없습니다.', 404)
       return res.json({ ok: true, downloadUrl: generatedUrl(hwpName), fileName: hwpName })
     }
 
@@ -57,13 +63,20 @@ router.post('/api/convert-hwp', requireSession, async (req, res) => {
       return res.json({ ok: false, reason: 'unavailable' })
     }
 
-    tempPath = await convertHwpxToHwp(inputPath, generatedDirectory)
+    const signal = requestAbortSignal(req, res)
+    tempPath = await convertHwpxToHwp(inputPath, generatedDirectory, { signal })
     if (!tempPath) {
       return res.json({ ok: false, reason: 'convert-failed' })
     }
 
     await fs.rename(tempPath, outputPath)
     tempPath = null
+    try {
+      await registerArtifact({ fileName: hwpName, ownerId, kind: 'converted-hwp' })
+    } catch (error) {
+      await fs.rm(outputPath, { force: true }).catch(() => {})
+      throw error
+    }
     return res.json({ ok: true, downloadUrl: generatedUrl(hwpName), fileName: hwpName })
   } catch (error) {
     sendError(res, error)

@@ -41,6 +41,10 @@ from hwpx.diagrams import (
     embed_diagrams,
 )
 from hwpx.sections import apply_smart_replacements, detect_heading_style_ids
+from hwpx.template_sections import (
+    TemplateSectionLayoutError,
+    assert_supported_section_layout,
+)
 
 
 TEMPLATES = {
@@ -146,6 +150,7 @@ def run() -> Path:
     with tempfile.TemporaryDirectory(prefix="hwpx-build-") as temp_dir:
         working_dir = Path(temp_dir)
         unpack_hwpx(template_path, working_dir)
+        assert_supported_section_layout(working_dir)
 
         apply_smart_replacements(working_dir, title, toc, source_document, section_items, doc_date=args.doc_date, doc_fields=doc_fields)
         diagram_report = {
@@ -196,7 +201,10 @@ def main() -> None:
     except SectionsParseError as exc:
         _emit_error("SECTIONS_PARSE_ERROR", str(exc))
         sys.exit(2)
-    except Exception:
+    except TemplateSectionLayoutError as exc:
+        _emit_error("UNSUPPORTED_SECTION_LAYOUT", str(exc))
+        sys.exit(2)
+    except Exception:  # noqa: BROAD_EXCEPT_OK
         # Full traceback to stderr (server logs only); generic message to user.
         logging.getLogger("build_hwpx").exception("HWPX build failed")
         _emit_error("BUILD_FAILED", "문서 생성 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.")

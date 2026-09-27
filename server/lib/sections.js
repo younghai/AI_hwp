@@ -54,6 +54,7 @@ export function parseSectionsPayload(rawSections, rawDiagrams, { onDiagramWarnin
   try {
     diagrams = normalizeDiagrams(JSON.parse(rawDiagrams || '[]'))
   } catch (err) {
+    if (err instanceof ValidationError) throw createHttpError(err.message, 422)
     onDiagramWarning?.(err)
   }
 

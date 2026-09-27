@@ -1,0 +1,158 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { renderHook, act, waitFor } from '@testing-library/react'
+
+const { renderPageSvg, fetchServerExtract } = vi.hoisted(() => ({
+  renderPageSvg: vi.fn((page) => `<svg><text>page-${page}</text></svg>`),
+  fetchServerExtract: vi.fn()
+}))
+
+vi.mock('@rhwp/core', () => ({
+  default: vi.fn(async () => {}),
+  HwpDocument: vi.fn(function MockDocument() {
+    return {
+      pageCount: () => 50,
+      renderPageSvg,
+      free: vi.fn()
+    }
+  })
+}))
+
+vi.mock('../lib/extractText.js', () => ({
+  MAX_SOURCE_TEXT_CHARS: 12000,
+  pickSourceText: (flatText, result) => result?.ok
+    ? { text: result.markdown, engine: 'hwpconverter' }
+    : { text: flatText, engine: 'rhwp' },
+  fetchServerExtract
+}))
+
+import { useRhwp } from '../hooks/useRhwp.js'
+
+describe('useRhwp extraction work', () => {
+  beforeEach(() => {
+    renderPageSvg.mockClear()
+    fetchServerExtract.mockReset()
+  })
+
+  it('stops local page extraction when the server extraction succeeds', async () => {
+    fetchServerExtract.mockResolvedValue({ ok: true, markdown: 'table-preserving markdown' })
+    const file = { name: 'source.hwpx', arrayBuffer: vi.fn(async () => new Uint8Array([1, 2, 3]).buffer) }
+    const { result } = renderHook(() => useRhwp())
+
+    await act(async () => {
+      await result.current.parseFile(file, { serverExtract: true })
+    })
+    await waitFor(() => expect(result.current.sourceInsight.extractEngine).toBe('hwpconverter'))
+
+    expect(result.current.sourceInsight.extractedText).toBe('table-preserving markdown')
+    expect(renderPageSvg).toHaveBeenCalledTimes(1)
+    expect(renderPageSvg).toHaveBeenCalledWith(0)
+  })
+
+  it('does not publish a built preview after the render is invalidated', async () => {
+    let resolveFetch
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { resolveFetch = resolve })))
+    const { result } = renderHook(() => useRhwp())
+
+    let renderPromise
+    act(() => { renderPromise = result.current.renderBuiltHwpx('/generated/old.hwpx', 'old.hwpx') })
+    await waitFor(() => expect(resolveFetch).toBeTypeOf('function'))
+    act(() => result.current.clearBuiltPreview())
+    resolveFetch({ ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer })
+
+    let rendered
+    await act(async () => { rendered = await renderPromise })
+    expect(rendered).toBeNull()
+    expect(result.current.builtPreview.svgs).toEqual([])
+    expect(result.current.builtPreview.url).toBe('')
+  })
+
+  it('aborts the previous extraction and prevents a late file read from replacing the new selection', async () => {
+    let resolveFirstBuffer
+    fetchServerExtract.mockResolvedValue(null)
+    const first = {
+      name: 'first.hwpx',
+      arrayBuffer: vi.fn(() => new Promise((resolve) => { resolveFirstBuffer = resolve }))
+    }
+    const second = {
+      name: 'second.hwpx',
+      arrayBuffer: vi.fn(async () => new Uint8Array([4, 5, 6]).buffer)
+    }
+    const { result } = renderHook(() => useRhwp())
+
+    let firstParse
+    act(() => { firstParse = result.current.parseFile(first, { serverExtract: true }) })
+    await waitFor(() => expect(first.arrayBuffer).toHaveBeenCalled())
+    await act(async () => { await result.current.parseFile(second, { serverExtract: false }) })
+    resolveFirstBuffer(new Uint8Array([1, 2, 3]).buffer)
+    await act(async () => { await firstParse })
+
+    expect(result.current.sourceInsight.fileName).toBe('second.hwpx')
+    act(() => result.current.cancelParsing())
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+  })
+
+  it('aborts a pending server extraction when another file is selected', async () => {
+    let extractionSignal
+    fetchServerExtract.mockImplementation((_file, options) => {
+      extractionSignal = options.signal
+      return new Promise((_resolve, reject) => {
+        options.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true })
+      })
+    })
+    const first = { name: 'first.hwpx', arrayBuffer: vi.fn(async () => new Uint8Array([1]).buffer) }
+    const second = { name: 'second.hwpx', arrayBuffer: vi.fn(async () => new Uint8Array([2]).buffer) }
+    const { result } = renderHook(() => useRhwp())
+
+    await act(async () => { await result.current.parseFile(first, { serverExtract: true }) })
+    await waitFor(() => expect(extractionSignal).toBeTruthy())
+    await act(async () => { await result.current.parseFile(second, { serverExtract: false }) })
+
+    expect(extractionSignal.aborted).toBe(true)
+    expect(result.current.sourceInsight.fileName).toBe('second.hwpx')
+    act(() => result.current.cancelParsing())
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+  })
+
+  it('clears parsed identity and old insight when a same-name replacement fails', async () => {
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
+    fetchServerExtract.mockResolvedValue(null)
+    const first = { name: 'same.hwpx', arrayBuffer: vi.fn(async () => new Uint8Array([1]).buffer) }
+    const replacement = { name: 'same.hwpx', arrayBuffer: vi.fn(async () => { throw new Error('broken file') }) }
+    const { result } = renderHook(() => useRhwp())
+
+    await act(async () => { await result.current.parseFile(first, { serverExtract: false }) })
+    expect(result.current.parsedFile).toBe(first)
+    await act(async () => { await result.current.parseFile(replacement, { serverExtract: false }) })
+
+    expect(result.current.parsedFile).toBeNull()
+    expect(result.current.sourceInsight.fileName).toBe('')
+    expect(result.current.sourceInsight.extractedText).toBe('')
+    expect(errorLog).toHaveBeenCalled()
+    errorLog.mockRestore()
+    act(() => result.current.cancelParsing())
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+  })
+
+  it('does not let a late rejected file read overwrite the newer parse status', async () => {
+    let rejectFirst
+    const first = {
+      name: 'first.hwpx',
+      arrayBuffer: vi.fn(() => new Promise((_resolve, reject) => { rejectFirst = reject }))
+    }
+    const second = { name: 'second.hwpx', arrayBuffer: vi.fn(async () => new Uint8Array([2]).buffer) }
+    const { result } = renderHook(() => useRhwp())
+
+    let firstParse
+    act(() => { firstParse = result.current.parseFile(first, { serverExtract: false }) })
+    await waitFor(() => expect(first.arrayBuffer).toHaveBeenCalled())
+    await act(async () => { await result.current.parseFile(second, { serverExtract: false }) })
+    const newerStatus = result.current.parseStatus
+    rejectFirst(new Error('late failure'))
+    await act(async () => { await firstParse })
+
+    expect(result.current.parseStatus).toBe(newerStatus)
+    expect(result.current.sourceInsight.fileName).toBe('second.hwpx')
+    act(() => result.current.cancelParsing())
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+  })
+})

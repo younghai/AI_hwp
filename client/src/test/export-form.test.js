@@ -45,18 +45,18 @@ describe('buildExportFormData', () => {
     })
 
     expect(form.get('title')).toBe('회의록')
-    expect(form.get('toc')).toBe('개요\n결론')
     expect(JSON.parse(form.get('sections'))).toEqual(draftFixture().sections)
     expect(JSON.parse(form.get('diagrams'))).toEqual(draftFixture().diagrams)
     expect(form.get('sourceFile')).toBe(sourceFile)
     expect(form.get('sourceMode')).toBe('hwpx-template')
-    expect(form.get('sourceText')).toBe('원문 텍스트')
     expect(form.get('edited')).toBe('true')
     expect(form.get('docType')).toBe('minutes')
     expect(JSON.parse(form.get('docFields'))).toEqual({ 참석자: '홍길동', 일시: '2026-07-11' })
     expect(form.getAll('diagramImages')).toHaveLength(1)
+    const textFields = [...form.entries()].filter(([, value]) => typeof value === 'string').map(([key]) => key)
+    expect(textFields).toEqual(['title', 'sections', 'diagrams', 'sourceMode', 'edited', 'docType', 'docFields'])
     expect(renderDiagramSvg).toHaveBeenCalledWith(draftFixture().diagrams[0])
-    expect(svgToPngBlob).toHaveBeenCalledWith('<svg viewBox="0 0 1 1"></svg>')
+    expect(svgToPngBlob).toHaveBeenCalledWith('<svg viewBox="0 0 1 1"></svg>', undefined, undefined, undefined)
   })
 
   it('omits optional docType and empty docFields while stringifying edited false', async () => {
@@ -87,10 +87,48 @@ describe('buildExportFormData', () => {
     })
 
     expect(form.get('title')).toBe('회의록')
-    expect(form.get('toc')).toBe('개요\n결론')
     expect(form.get('docType')).toBe('minutes')
     expect(JSON.parse(form.get('docFields'))).toEqual({ 참석자: '홍길동' })
     expect(form.getAll('diagramImages')).toEqual([])
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('diagram 0 래스터화 실패'), expect.any(Error))
+  })
+
+  it('rejects an over-limit diagram list before starting rasterization', async () => {
+    const diagrams = Array.from({ length: 21 }, (_, index) => ({ type: 'flowchart', title: `D${index}`, data: [] }))
+
+    await expect(buildExportFormData({
+      draft: draftFixture({ diagrams }),
+      sourceFile,
+      sourceInsight,
+      docType: 'minutes',
+      docFields: {}
+    })).rejects.toThrow('최대 20개')
+
+    expect(renderDiagramSvg).not.toHaveBeenCalled()
+    expect(svgToPngBlob).not.toHaveBeenCalled()
+  })
+
+  it('bounds diagram rasterization concurrency', async () => {
+    let active = 0
+    let maxActive = 0
+    vi.mocked(svgToPngBlob).mockImplementation(async () => {
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      active -= 1
+      return new Blob(['png'], { type: 'image/png' })
+    })
+    const diagrams = Array.from({ length: 10 }, (_, index) => ({ type: 'flowchart', title: `D${index}`, data: [] }))
+
+    const form = await buildExportFormData({
+      draft: draftFixture({ diagrams }),
+      sourceFile,
+      sourceInsight,
+      docType: 'minutes',
+      docFields: {}
+    })
+
+    expect(maxActive).toBe(3)
+    expect(form.getAll('diagramImages')).toHaveLength(10)
   })
 })

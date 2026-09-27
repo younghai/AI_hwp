@@ -40,11 +40,27 @@ export function svgNaturalSize(svgString) {
 
 // Load an SVG string into a canvas at w×h on a white backing. Shared by the
 // PNG-blob (diagram) and JPEG-dataURL (PDF) paths.
-function svgToCanvas(svgString, w, h) {
+function svgToCanvas(svgString, w, h, signal) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('The operation was aborted', 'AbortError'))
+      return
+    }
     const svg = withExplicitSize(svgString, w, h)
     const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }))
     const img = new Image()
+    const cleanup = () => {
+      signal?.removeEventListener('abort', handleAbort)
+      URL.revokeObjectURL(url)
+    }
+    const handleAbort = () => {
+      img.onload = null
+      img.onerror = null
+      img.src = ''
+      cleanup()
+      reject(new DOMException('The operation was aborted', 'AbortError'))
+    }
+    signal?.addEventListener('abort', handleAbort, { once: true })
     img.onload = () => {
       try {
         const canvas = document.createElement('canvas')
@@ -54,15 +70,15 @@ function svgToCanvas(svgString, w, h) {
         ctx.fillStyle = '#ffffff' // white backing so transparent areas aren't black
         ctx.fillRect(0, 0, w, h)
         ctx.drawImage(img, 0, 0, w, h)
-        URL.revokeObjectURL(url)
+        cleanup()
         resolve(canvas)
       } catch (err) {
-        URL.revokeObjectURL(url)
+        cleanup()
         reject(err)
       }
     }
     img.onerror = () => {
-      URL.revokeObjectURL(url)
+      cleanup()
       reject(new Error('SVG failed to load into an image for rasterization'))
     }
     img.src = url
@@ -73,8 +89,9 @@ function svgToCanvas(svgString, w, h) {
  * @param {string} svgString  output of renderDiagramSvg()
  * @returns {Promise<Blob>} PNG blob at 605x302 (diagram embedding, review B1)
  */
-export async function svgToPngBlob(svgString, w = DIAGRAM_W, h = DIAGRAM_H) {
-  const canvas = await svgToCanvas(svgString, w, h)
+export async function svgToPngBlob(svgString, w = DIAGRAM_W, h = DIAGRAM_H, signal) {
+  const canvas = await svgToCanvas(svgString, w, h, signal)
+  if (signal?.aborted) throw new DOMException('The operation was aborted', 'AbortError')
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('canvas.toBlob returned null'))), 'image/png')
   })
@@ -86,7 +103,8 @@ export async function svgToPngBlob(svgString, w = DIAGRAM_W, h = DIAGRAM_H) {
  * cost for mostly-white text pages.
  * @returns {Promise<string>} data:image/jpeg;base64,…
  */
-export async function svgToJpegDataUrl(svgString, w, h, quality = 0.9) {
-  const canvas = await svgToCanvas(svgString, w, h)
+export async function svgToJpegDataUrl(svgString, w, h, quality = 0.9, signal) {
+  const canvas = await svgToCanvas(svgString, w, h, signal)
+  if (signal?.aborted) throw new DOMException('The operation was aborted', 'AbortError')
   return canvas.toDataURL('image/jpeg', quality)
 }

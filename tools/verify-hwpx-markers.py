@@ -22,16 +22,28 @@ import xml.etree.ElementTree as ET
 HP = "http://www.hancom.co.kr/hwpml/2011/paragraph"
 
 
+class MissingSectionsError(Exception):
+    pass
+
+
 def extract_text(hwpx_path: str) -> str:
     with zipfile.ZipFile(hwpx_path, "r") as z:
-        with z.open("Contents/section0.xml") as f:
-            tree = ET.parse(f)
-    root = tree.getroot()
-    texts = []
-    for p in root.iter(f"{{{HP}}}p"):
-        for t in p.findall(f".//{{{HP}}}t"):
-            if t.text and t.text.strip():
-                texts.append(t.text.strip())
+        section_names = sorted(
+            name
+            for name in z.namelist()
+            if name.startswith("Contents/section") and name.endswith(".xml")
+        )
+        if not section_names:
+            raise MissingSectionsError("HWPX에 문서 구역 XML이 없습니다.")
+        texts = []
+        for section_name in section_names:
+            with z.open(section_name) as f:
+                tree = ET.parse(f)
+            root = tree.getroot()
+            for p in root.iter(f"{{{HP}}}p"):
+                for t in p.findall(f".//{{{HP}}}t"):
+                    if t.text and t.text.strip():
+                        texts.append(t.text.strip())
     return "\n".join(texts)
 
 
@@ -44,7 +56,7 @@ def main() -> int:
 
     try:
         full_text = extract_text(hwpx_path)
-    except Exception as exc:
+    except (OSError, zipfile.BadZipFile, KeyError, ET.ParseError, MissingSectionsError) as exc:
         print(f"ERROR: cannot extract text from {hwpx_path}: {exc}", file=sys.stderr)
         return 2
 

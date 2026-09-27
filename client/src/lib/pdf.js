@@ -17,14 +17,18 @@ const JPEG_QUALITY = 0.9    // JPEG keeps the PDF ~10x smaller than PNG for text
  * @param {string} fileName  suggested download name (… .hwpx → … .pdf)
  * @returns {Promise<boolean>} true on success
  */
-export async function buildPdfFromSvgs(svgs, fileName) {
+export async function buildPdfFromSvgs(svgs, fileName, { signal } = {}) {
   if (!Array.isArray(svgs) || svgs.length === 0) return false
+  if (signal?.aborted) return false
   const { jsPDF } = await import('jspdf')
+  if (signal?.aborted) return false
 
   let pdf = null
   for (const svg of svgs) {
+    if (signal?.aborted) return false
     const { width, height } = svgNaturalSize(svg)
-    const dataUrl = await svgToJpegDataUrl(svg, Math.round(width * PRINT_SCALE), Math.round(height * PRINT_SCALE), JPEG_QUALITY)
+    const dataUrl = await svgToJpegDataUrl(svg, Math.round(width * PRINT_SCALE), Math.round(height * PRINT_SCALE), JPEG_QUALITY, signal)
+    if (signal?.aborted) return false
     const orientation = width >= height ? 'landscape' : 'portrait'
     if (!pdf) {
       pdf = new jsPDF({ orientation, unit: 'px', format: [width, height], hotfixes: ['px_scaling'] })
@@ -35,6 +39,7 @@ export async function buildPdfFromSvgs(svgs, fileName) {
   }
 
   const base = String(fileName || 'document').replace(/\.hwpx$/i, '')
+  if (signal?.aborted) return false
   pdf.save(`${base}.pdf`)
   return true
 }

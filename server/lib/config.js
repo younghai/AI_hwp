@@ -20,3 +20,7 @@ export const GENERATED_MAX_BYTES = Number(process.env.GENERATED_MAX_BYTES) || 50
 export const LOG_LEVEL = process.env.LOG_LEVEL || (process.env.NODE_ENV === 'test' ? 'silent' : 'info')
 export const POLARIS_DVC_CLI = process.env.POLARIS_DVC_CLI || ''
 export const MAX_WORKER_SPAWNS = Number(process.env.MAX_WORKER_SPAWNS) || Math.max(2, (os.cpus()?.length || 4) - 2)
+export const MAX_WORKER_QUEUE = Number(process.env.MAX_WORKER_QUEUE) || MAX_WORKER_SPAWNS * 4
+export const MAX_WORKER_QUEUE_WAIT_MS = Number(process.env.MAX_WORKER_QUEUE_WAIT_MS) || 15_000
+export const MAX_WORKER_OUTPUT_BYTES = Number(process.env.MAX_WORKER_OUTPUT_BYTES) || 1024 * 1024
+export const MAX_MULTIPART_REQUESTS = Number(process.env.MAX_MULTIPART_REQUESTS) || (IS_PRODUCTION ? 2 : 4)

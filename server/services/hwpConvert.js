@@ -65,7 +65,7 @@ export function isHwpConverterAvailable() {
 // runProcess 로 통합(P3-b): timeout→SIGTERM→SIGKILL 상태기계 재구현 제거,
 // converter 도 spawn 슬롯 예산(MAX_WORKER_SPAWNS)에 포함된다.
 // exactEnv — CHILD_ENV_KEYS 화이트리스트를 병합 없이 그대로 전달.
-async function runConverterCli(inputPath, outputPath, label) {
+async function runConverterCli(inputPath, outputPath, label, { signal } = {}) {
   try {
     if (!isHwpConverterAvailable()) return null
 
@@ -75,7 +75,7 @@ async function runConverterCli(inputPath, outputPath, label) {
       JAVA_BIN,
       ['-Xmx512m', '-cp', classPath, CONVERTER_CLASS, inputPath, outputPath],
       repoRoot,
-      { timeoutMs: CONVERTER_TIMEOUT_MS, maxOutputBytes: MAX_OUTPUT_CHARS, exactEnv: converterEnv() }
+      { timeoutMs: CONVERTER_TIMEOUT_MS, maxOutputBytes: MAX_OUTPUT_CHARS, exactEnv: converterEnv(), signal }
     )
 
     if (!result.ok) {
@@ -85,20 +85,22 @@ async function runConverterCli(inputPath, outputPath, label) {
     }
     return outputPath
   } catch (err) {
+    await fs.unlink(outputPath).catch(() => {})
+    if (err?.name === 'AbortError' || err?.statusCode === 503) throw err
     logger.warn({ err: err?.message }, label)
     return null
   }
 }
 
-export async function convertHwpToHwpx(inputHwpPath, outDir) {
-  return runConverterCli(inputHwpPath, path.join(outDir, `${crypto.randomUUID()}.hwpx`), 'hwp converter failed')
+export async function convertHwpToHwpx(inputHwpPath, outDir, options) {
+  return runConverterCli(inputHwpPath, path.join(outDir, `${crypto.randomUUID()}.hwpx`), 'hwp converter failed', options)
 }
 
-export async function convertHwpxToHwp(inputHwpxPath, outDir) {
-  return runConverterCli(inputHwpxPath, path.join(outDir, `${crypto.randomUUID()}.hwp`), 'hwpx to hwp failed')
+export async function convertHwpxToHwp(inputHwpxPath, outDir, options) {
+  return runConverterCli(inputHwpxPath, path.join(outDir, `${crypto.randomUUID()}.hwp`), 'hwpx to hwp failed', options)
 }
 
 // HC-2: HWP/HWPX → Markdown 추출 (CtrlTable → GFM 표 보존). 실패/미가용 시 null.
-export async function extractMarkdown(inputPath, outDir) {
-  return runConverterCli(inputPath, path.join(outDir, `${crypto.randomUUID()}.md`), 'hwp markdown extract failed')
+export async function extractMarkdown(inputPath, outDir, options) {
+  return runConverterCli(inputPath, path.join(outDir, `${crypto.randomUUID()}.md`), 'hwp markdown extract failed', options)
 }

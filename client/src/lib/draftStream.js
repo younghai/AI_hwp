@@ -11,10 +11,6 @@ export function phaseLabel(p) {
 }
 
 // POST to the SSE stream endpoint and parse progress/result/error events.
-// Throws Error('stream-unavailable') when the transport itself can't stream
-// (so the caller can safely fall back to the plain JSON endpoint); a real
-// generation error arrives as an SSE `error` event and is thrown as-is (never
-// retried, to avoid a second AI charge).
 export async function streamGenerateDraft(body, signal, onPhase) {
   let res
   try {
@@ -26,9 +22,10 @@ export async function streamGenerateDraft(body, signal, onPhase) {
     })
   } catch (err) {
     if (err.name === 'AbortError') throw err
-    throw new Error('stream-unavailable', { cause: err })
+    throw new Error('AI 연결이 끊겼습니다. 중복 생성을 방지하기 위해 자동 재시도하지 않았습니다. 다시 생성해 주세요.', { cause: err })
   }
-  if (!res.ok || !res.body) throw new Error('stream-unavailable')
+  if (!res.ok) throw new Error(`AI 생성 요청에 실패했습니다 (HTTP ${res.status}). 자동 재시도하지 않았습니다.`)
+  if (!res.body) throw new Error('AI 진행 응답을 읽을 수 없습니다. 중복 생성을 방지하기 위해 자동 재시도하지 않았습니다.')
 
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
@@ -54,6 +51,6 @@ export async function streamGenerateDraft(body, signal, onPhase) {
     }
   }
   if (genError) throw genError
-  if (!result?.draft) throw new Error('stream-unavailable')
+  if (!result?.draft) throw new Error('AI 응답이 완료되기 전에 연결이 종료됐습니다. 중복 생성을 방지하기 위해 자동 재시도하지 않았습니다.')
   return result.draft
 }

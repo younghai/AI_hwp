@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { diagramReportFeedback, usageMessage, validationFeedback } from '../lib/feedback.js'
 import { triggerDownload } from '../lib/helpers.js'
 import { requestHwpConversion } from '../lib/convertHwp.js'
@@ -11,16 +11,45 @@ function scrollToPreview(previewPanelRef) {
 
 function showFeedback(feedback, toast) {
   if (!feedback) return
-  if (feedback.kind === 'success') toast.success(feedback.text)
-  else if (feedback.kind === 'info') toast.info(feedback.text)
-  else toast.error(feedback.text)
+  if (feedback.kind === 'success') return toast.success(feedback.text)
+  if (feedback.kind === 'info') return toast.info(feedback.text)
+  return toast.error(feedback.text)
 }
 
-export function useDocumentFlow({ rhwp, draftApi, toast, providersInfo, previewPanelRef, form }) {
+export function useDocumentFlow({ rhwp, draftApi, toast, providersInfo, previewPanelRef, outputInvalidationRef, form }) {
   const [stage, setStage] = useState('idle')
   const [editing, setEditing] = useState(false)
   const [pdfBusy, setPdfBusy] = useState(false)
   const [hwpBusy, setHwpBusy] = useState(false)
+  const generationJobRef = useRef(0)
+  const pdfControllerRef = useRef(null)
+  const hwpControllerRef = useRef(null)
+  const outputToastIdsRef = useRef([])
+  const dismissToast = toast.dismiss
+
+  const invalidateOutput = useCallback(() => {
+    outputToastIdsRef.current.forEach((id) => dismissToast(id))
+    outputToastIdsRef.current = []
+    pdfControllerRef.current?.abort()
+    hwpControllerRef.current?.abort()
+    pdfControllerRef.current = null
+    hwpControllerRef.current = null
+    setPdfBusy(false)
+    setHwpBusy(false)
+  }, [dismissToast])
+
+  useEffect(() => {
+    if (!outputInvalidationRef) return undefined
+    outputInvalidationRef.current = invalidateOutput
+    return () => {
+      if (outputInvalidationRef.current === invalidateOutput) outputInvalidationRef.current = null
+    }
+  }, [invalidateOutput, outputInvalidationRef])
+
+  function showOutputFeedback(feedback) {
+    const id = showFeedback(feedback, toast)
+    if (id !== undefined) outputToastIdsRef.current.push(id)
+  }
 
   function draftContext() {
     return {
@@ -36,12 +65,18 @@ export function useDocumentFlow({ rhwp, draftApi, toast, providersInfo, previewP
   }
 
   function handleCancel() {
+    generationJobRef.current += 1
     draftApi.cancelAll()
+    rhwp.cancelParsing?.()
     setStage('idle')
     rhwp.setParseStatus('작업을 취소했습니다.')
   }
 
   async function handleFileSelect(file) {
+    generationJobRef.current += 1
+    const selectionJob = generationJobRef.current
+    const preserveRecoveredDraft = Boolean(!form.sourceFile && draftApi.draft)
+    rhwp.cancelParsing?.()
     setStage('idle')
     setEditing(false)
     if (!file) {
@@ -49,15 +84,17 @@ export function useDocumentFlow({ rhwp, draftApi, toast, providersInfo, previewP
       draftApi.cancelAll()
       draftApi.setDraft(null)
       rhwp.clearBuiltPreview()
+      rhwp.clearSource?.()
       rhwp.setParseStatus('업로드한 문서를 분석하면 여기 상태가 표시됩니다.')
       return
     }
     form.setSourceFile(file)
     draftApi.cancelAll()
-    draftApi.setDraft(null)
+    if (!preserveRecoveredDraft) draftApi.setDraft(null)
     rhwp.clearBuiltPreview()
     // HC-2: 변환기 가용 시 서버 MD 추출로 표 구조 보존 원문을 채택 (실패=flat 폴백)
     await rhwp.parseFile(file, { serverExtract: Boolean(providersInfo.hwpConvertAvailable) })
+    if (generationJobRef.current !== selectionJob) return
     if (!form.targetTitle) {
       form.setTargetTitle(file.name.replace(/\.(hwp|hwpx)$/i, ''))
     }
@@ -71,6 +108,11 @@ export function useDocumentFlow({ rhwp, draftApi, toast, providersInfo, previewP
   }
 
   async function handleGenerate() {
+    if (!form.sourceFile || rhwp.parsedFile !== form.sourceFile) {
+      rhwp.setParseStatus('초안을 생성하려면 원본 문서를 다시 업로드하고 분석이 끝날 때까지 기다려 주세요.')
+      toast.error('원본 문서 분석이 완료되지 않았습니다.')
+      return
+    }
     if (!providersInfo.hasConfigured && !providersInfo.hasDemo) {
       toast.error('먼저 우측 상단 ⚙ 버튼에서 AI 키를 설정해주세요.', {
         action: { label: '설정 열기', onClick: providersInfo.openSettings }
@@ -81,6 +123,8 @@ export function useDocumentFlow({ rhwp, draftApi, toast, providersInfo, previewP
       toast.info('데모 모드로 예시 초안을 생성합니다. 실제 AI 응답이 아니며, API 키를 연결하면 실제 생성이 가능합니다.')
     }
     rhwp.clearBuiltPreview()
+    generationJobRef.current += 1
+    const jobId = generationJobRef.current
     setEditing(true)
     setStage('generating')
     const next = await draftApi.generateDraft({
@@ -96,6 +140,7 @@ export function useDocumentFlow({ rhwp, draftApi, toast, providersInfo, previewP
       aiModel: providersInfo.effectiveModel,
       onOptimistic: () => scrollToPreview(previewPanelRef)
     })
+    if (generationJobRef.current !== jobId) return
     if (!next) {
       setStage('error')
       scrollToPreview(previewPanelRef)
@@ -111,6 +156,12 @@ export function useDocumentFlow({ rhwp, draftApi, toast, providersInfo, previewP
 
   async function handleBuild() {
     if (!draftApi.draft) return
+    if (!form.sourceFile || rhwp.parsedFile !== form.sourceFile) {
+      setEditing(true)
+      setStage('idle')
+      rhwp.setParseStatus('HWPX를 생성하려면 원본 문서를 다시 업로드하고 분석이 끝날 때까지 기다려 주세요.')
+      return
+    }
     setEditing(false)
     setStage('building')
     rhwp.setParseStatus('초안 내용을 바탕으로 HWPX 파일을 생성하는 중입니다...')
@@ -121,16 +172,33 @@ export function useDocumentFlow({ rhwp, draftApi, toast, providersInfo, previewP
       docType: form.docType,
       docFields: form.docFields
     })
+    if (built?.stale) {
+      setEditing(true)
+      setStage('idle')
+      return
+    }
+    if (built?.incomplete) {
+      setEditing(true)
+      setStage('error')
+      showOutputFeedback(diagramReportFeedback(built.diagramReport))
+      scrollToPreview(previewPanelRef)
+      return
+    }
     if (built?.url) {
       setStage('rendering')
       rhwp.setParseStatus('HWPX를 렌더링해 미리보기에 반영합니다...')
       const rendered = await rhwp.renderBuiltHwpx(built.url, built.fileName)
+      if (!draftApi.isBuildCurrent(built)) {
+        setEditing(true)
+        setStage('idle')
+        return
+      }
       rhwp.setParseStatus(rendered
         ? '미리보기와 다운로드 파일이 동일한 HWPX로 생성되었습니다.'
         : 'HWPX 파일이 생성되었습니다. 다운로드 버튼으로 받을 수 있습니다.')
       setStage('done')
-      showFeedback(diagramReportFeedback(built.diagramReport), toast)
-      showFeedback(validationFeedback(built.validation), toast)
+      showOutputFeedback(diagramReportFeedback(built.diagramReport))
+      showOutputFeedback(validationFeedback(built.validation))
     } else {
       setEditing(true)
       setStage('error')
@@ -150,34 +218,53 @@ export function useDocumentFlow({ rhwp, draftApi, toast, providersInfo, previewP
 
   async function handleDownloadPdf() {
     if (pdfBusy) return
+    pdfControllerRef.current?.abort()
+    const controller = new AbortController()
+    pdfControllerRef.current = controller
+    const revision = draftApi.exportState.revision
     setPdfBusy(true)
     try {
-      const ok = await rhwp.exportBuiltPdf(draftApi.exportState.fileName)
+      const ok = await rhwp.exportBuiltPdf(draftApi.exportState.fileName, { signal: controller.signal })
+      if (pdfControllerRef.current !== controller || !draftApi.isExportCurrent(revision)) return
       if (ok) toast.success('PDF를 내려받았습니다. (미리보기 기준 — 원본 서식은 HWPX가 정확합니다)')
       else toast.error('PDF로 변환할 문서가 없습니다. 먼저 HWPX를 생성해 주세요.')
     } catch (err) {
+      if (err.name === 'AbortError') return
       console.warn('pdf export failed', err)
       toast.error('PDF 변환에 실패했습니다.')
     } finally {
-      setPdfBusy(false)
+      if (pdfControllerRef.current === controller) {
+        pdfControllerRef.current = null
+        setPdfBusy(false)
+      }
     }
   }
 
   async function handleDownloadHwp() {
     if (hwpBusy || !draftApi.exportState.fileName) return
+    hwpControllerRef.current?.abort()
+    const controller = new AbortController()
+    hwpControllerRef.current = controller
+    const revision = draftApi.exportState.revision
+    const fileName = draftApi.exportState.fileName
     setHwpBusy(true)
     try {
-      const result = await requestHwpConversion(draftApi.exportState.fileName)
+      const result = await requestHwpConversion(fileName, { signal: controller.signal })
+      if (hwpControllerRef.current !== controller || !draftApi.isExportCurrent(revision)) return
       if (result?.ok && result.downloadUrl) {
         triggerDownload(result.downloadUrl, result.fileName)
         toast.success('구버전 호환용 HWP 변환본을 내려받았습니다. 미리보기와 동일한 원본은 HWPX입니다.')
       } else {
         toast.error('HWP 변환에 실패했습니다. HWPX 다운로드를 이용해 주세요.')
       }
-    } catch {
+    } catch (error) {
+      if (error.name === 'AbortError') return
       toast.error('HWP 변환에 실패했습니다. HWPX 다운로드를 이용해 주세요.')
     } finally {
-      setHwpBusy(false)
+      if (hwpControllerRef.current === controller) {
+        hwpControllerRef.current = null
+        setHwpBusy(false)
+      }
     }
   }
 

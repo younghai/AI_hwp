@@ -71,7 +71,7 @@ describe('validationFeedback', () => {
   it('reports validation warnings', () => {
     expect(validationFeedback({ ok: true, errorCount: 0, warningCount: 3 })).toEqual({
       kind: 'info',
-      text: 'HWPX 검증: 경고 3건. 큰 문제는 없습니다.'
+      text: 'HWPX 검증: 경고 3건. 상세 내용을 확인해 주세요.'
     })
   })
 

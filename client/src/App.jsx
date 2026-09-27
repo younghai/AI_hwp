@@ -21,6 +21,7 @@ import { providerListErrorMessage } from './lib/feedback.js'
 
 export default function App() {
   const previewPanelRef = useRef(null)
+  const outputInvalidationRef = useRef(null)
 
   const [sourceFile, setSourceFile] = useState(null)
   const [docType, setDocType] = useState('report')
@@ -53,7 +54,13 @@ export default function App() {
   const effectiveModel = usingDemo ? 'mock' : providersInfo.aiModel
   const hwpConvertAvailable = Boolean(providersInfo.capabilities?.hwpConvert)
   const rhwp = useRhwp()
-  const draftApi = useDraft({ setParseStatus: rhwp.setParseStatus })
+  const draftApi = useDraft({
+    setParseStatus: rhwp.setParseStatus,
+    onDraftInvalidated: () => {
+      rhwp.clearBuiltPreview()
+      outputInvalidationRef.current?.()
+    }
+  })
   const flow = useDocumentFlow({
     rhwp,
     draftApi,
@@ -63,6 +70,7 @@ export default function App() {
       effectiveProvider, effectiveModel, hwpConvertAvailable, openSettings: () => setShowSettings(true)
     },
     previewPanelRef,
+    outputInvalidationRef,
     form: {
       sourceFile, setSourceFile, docType, setDocType, companyName, goal, notes,
       targetTitle, setTargetTitle, docFields
@@ -88,6 +96,7 @@ export default function App() {
         providers={providersInfo.providers}
         aiProvider={providersInfo.aiProvider}
         setAiProvider={providersInfo.setAiProvider}
+        settingsWritable={providersInfo.capabilities?.settingsWritable !== false}
         refreshProviders={providersInfo.refresh}
         onClose={() => setShowSettings(false)}
       />
@@ -99,6 +108,7 @@ export default function App() {
           sourceInsight={rhwp.sourceInsight}
           docType={docType} setDocType={handleDocTypeChange}
           docFields={docFields} setDocField={setDocField}
+          onExportInputsChange={draftApi.invalidateBuiltOutput}
           companyName={companyName} setCompanyName={setCompanyName}
           targetTitle={targetTitle} setTargetTitle={setTargetTitle}
           goal={goal} setGoal={setGoal}
@@ -139,6 +149,7 @@ export default function App() {
             editing={flow.editing}
             building={draftApi.exportState.loading}
             canRegenerate={providersInfo.hasConfigured || providersInfo.hasDemo}
+            canBuild={Boolean(sourceFile && rhwp.parsedFile === sourceFile)}
             onTitleChange={draftApi.updateTitle}
             onSectionChange={draftApi.updateSection}
             onAddSection={draftApi.addSection}

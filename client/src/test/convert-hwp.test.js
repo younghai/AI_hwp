@@ -35,6 +35,18 @@ describe('requestHwpConversion (HC-3)', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('boom')))
     await expect(requestHwpConversion('a.hwpx')).resolves.toBeNull()
   })
+
+  it('forwards cancellation instead of converting it into a failed response', async () => {
+    const controller = new AbortController()
+    vi.stubGlobal('fetch', vi.fn((_url, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true })
+    })))
+    const request = requestHwpConversion('a.hwpx', { signal: controller.signal })
+
+    controller.abort()
+
+    await expect(request).rejects.toMatchObject({ name: 'AbortError' })
+  })
 })
 
 describe('HWP conversion flow (HC-3)', () => {

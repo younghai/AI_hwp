@@ -40,7 +40,7 @@ export function validationFeedback(v) {
   if (v.warningCount > 0) {
     return {
       kind: 'info',
-      text: `HWPX 검증: 경고 ${v.warningCount}건. 큰 문제는 없습니다.`
+      text: `HWPX 검증: 경고 ${v.warningCount}건. 상세 내용을 확인해 주세요.`
     }
   }
   return {

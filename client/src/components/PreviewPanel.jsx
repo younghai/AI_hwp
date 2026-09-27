@@ -4,7 +4,7 @@ import { EditableDraft } from './EditableDraft.jsx'
 
 export const PreviewPanel = forwardRef(function PreviewPanel({
   draft, sourceInsight, docType, parseStatus, builtPreview,
-  showEditor, building, canRegenerate,
+  showEditor, building, canRegenerate, canBuild,
   onTitleChange, onSectionChange, onAddSection, onRemoveSection, onMoveSection,
   onRegenerateSection, onBuild, onEditAgain
 }, ref) {
@@ -78,6 +78,7 @@ export const PreviewPanel = forwardRef(function PreviewPanel({
             isOptimistic={isOptimistic}
             building={building}
             canRegenerate={canRegenerate}
+            canBuild={canBuild}
             onTitleChange={onTitleChange}
             onSectionChange={onSectionChange}
             onAddSection={onAddSection}
