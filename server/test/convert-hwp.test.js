@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest'
 import fs from 'fs/promises'
 import path from 'path'
 import os from 'os'
-import { generatedDirectory } from '../lib/paths.js'
+import { generatedDirectory, repoRoot } from '../lib/paths.js'
 
 async function dispatchConvertHwp(fileName) {
   const { default: convertHwpRouter } = await import('../routes/convertHwp.js')
@@ -28,17 +28,47 @@ async function dispatchConvertHwp(fileName) {
   })
 }
 
-describe('convertHwpxToHwp', () => {
+describe('HWP conversion without Java', () => {
   afterEach(() => { vi.resetModules(); vi.unstubAllEnvs() })
 
-  it('returns null quickly when the converter is unavailable', async () => {
+  it('converts a real HWP to HWPX and back with the local document engine', async () => {
     vi.stubEnv('JAVA_BIN', '__missing_java_for_unit_test__')
     vi.resetModules()
-    const { convertHwpxToHwp } = await import('../services/hwpConvert.js')
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'hwpx2hwp-unavailable-'))
+    const { convertHwpToHwpx, convertHwpxToHwp, isHwpConverterAvailable, isMarkdownExtractorAvailable } = await import('../services/hwpConvert.js')
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'hwp-round-trip-'))
 
     try {
-      await expect(convertHwpxToHwp(path.join(dir, 'input.hwpx'), dir)).resolves.toBeNull()
+      expect(isHwpConverterAvailable()).toBe(true)
+      expect(isMarkdownExtractorAvailable()).toBe(false)
+      const source = path.join(repoRoot, 'testdata/golden/04-hwp-template/sample.hwp')
+      const hwpx = await convertHwpToHwpx(source, dir)
+      expect((await fs.readFile(hwpx)).subarray(0, 4).toString('hex')).toBe('504b0304')
+      const hwp = await convertHwpxToHwp(hwpx, dir)
+      expect((await fs.readFile(hwp)).subarray(0, 8).toString('hex')).toBe('d0cf11e0a1b11ae1')
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects an unreadable HWP instead of exporting the default template', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'hwp-template-failure-'))
+    const generated = path.join(dir, 'generated')
+    const work = path.join(dir, 'work')
+    vi.stubEnv('JAVA_BIN', '__missing_java_for_unit_test__')
+    vi.stubEnv('GENERATED_DIR', generated)
+    vi.stubEnv('WORK_DIR', work)
+    vi.resetModules()
+    try {
+      const { buildHwpx } = await import('../services/hwpxBuilder.js')
+      const buffer = Buffer.from('d0cf11e0a1b11ae1', 'hex')
+      await expect(buildHwpx({
+        title: 'HWP template',
+        sourceMode: 'hwp-source',
+        sourceFile: { originalname: 'source.hwp', mimetype: 'application/octet-stream', buffer, size: buffer.length },
+        rawSections: JSON.stringify([{ heading: 'Heading', body: 'Body.' }])
+      })).rejects.toMatchObject({ code: 'HWP_TEMPLATE_CONVERSION_FAILED', statusCode: 422 })
+      expect(await fs.readdir(generated)).toEqual([])
+      expect(await fs.readdir(work)).toEqual([])
     } finally {
       await fs.rm(dir, { recursive: true, force: true })
     }
@@ -92,8 +122,11 @@ describe('/api/convert-hwp', () => {
   })
 
   it('returns unavailable gracefully when the converter is not available', async () => {
-    vi.stubEnv('JAVA_BIN', '__missing_java_for_unit_test__')
     vi.resetModules()
+    vi.doMock('../services/hwpConvert.js', () => ({
+      isHwpConverterAvailable: () => false,
+      convertHwpxToHwp: vi.fn()
+    }))
     await fs.mkdir(generatedDirectory, { recursive: true })
     await fs.writeFile(path.join(generatedDirectory, 'unit-hc3.hwpx'), 'fixture')
 
@@ -126,8 +159,11 @@ describe('/api/convert-hwp', () => {
   })
 
   it('returns the cached HWP without requiring converter availability', async () => {
-    vi.stubEnv('JAVA_BIN', '__missing_java_for_unit_test__')
     vi.resetModules()
+    vi.doMock('../services/hwpConvert.js', () => ({
+      isHwpConverterAvailable: () => false,
+      convertHwpxToHwp: vi.fn()
+    }))
     await fs.mkdir(generatedDirectory, { recursive: true })
     await fs.writeFile(path.join(generatedDirectory, 'unit-hc3.hwpx'), 'fixture')
     await fs.writeFile(path.join(generatedDirectory, 'unit-hc3.hwp'), 'cached')

@@ -27,6 +27,7 @@ const WORKER_ERROR_STATUS = {
   TEMPLATE_NOT_FOUND: 422,
   SECTIONS_PARSE_ERROR: 422,
   UNSUPPORTED_SECTION_LAYOUT: 422,
+  TABLE_VERIFICATION_FAILED: 500,
   BUILD_FAILED: 500
 }
 
@@ -74,27 +75,21 @@ async function attachDiagramPngs(combined, diagramImages, workDirPath) {
   if (!Array.isArray(diagramImages) || !diagramImages.length) return written
 
   try {
+    const diagrams = combined.filter((entry) => entry?._diagram === true)
     const pngByIndex = new Map()
     for (const img of diagramImages) {
       const match = /^diagram-(\d+)\.png$/i.exec(img?.originalname || '')
       if (!match || !img.buffer) continue
+      const index = Number(match[1])
+      if (!diagrams[index] || diagrams[index]._tableRows) continue
       if (img.buffer.length > MAX_DIAGRAM_PNG_BYTES) continue
       if (!img.buffer.subarray(0, 4).equals(PNG_SIGNATURE)) continue
       const p = path.join(workDirPath, `${crypto.randomUUID()}-diagram.png`)
       written.push(p)
       await fs.writeFile(p, img.buffer)
-      pngByIndex.set(Number(match[1]), p)
+      pngByIndex.set(index, p)
     }
-    if (pngByIndex.size) {
-      let dIdx = 0
-      for (const entry of combined) {
-        if (entry && entry._diagram === true) {
-          const p = pngByIndex.get(dIdx)
-          if (p) entry._pngPath = p
-          dIdx += 1
-        }
-      }
-    }
+    for (const [index, pngPath] of pngByIndex) diagrams[index]._pngPath = pngPath
     return written
   } catch (error) {
     for (const pngPath of written) await fs.unlink(pngPath).catch(() => {})
@@ -132,14 +127,17 @@ export async function buildHwpx({ title, sourceMode, sourceFile, diagramImages =
       templatePath = uploadPath
       await fs.writeFile(uploadPath, sourceFile.buffer)
       templateMode = 'hwpx'
-    } else if (sourceFile && sourceFile.originalname.toLowerCase().endsWith('.hwp') && isHwpConverterAvailable()) {
+    } else if (sourceFile && sourceFile.originalname.toLowerCase().endsWith('.hwp')) {
+      if (!isHwpConverterAvailable()) {
+        throw codedHttpError('HWP 양식 변환기를 사용할 수 없습니다.', 503, 'HWP_CONVERTER_UNAVAILABLE')
+      }
       uploadedHwpPath = path.join(workDirectory, `${crypto.randomUUID()}.hwp`)
       await fs.writeFile(uploadedHwpPath, sourceFile.buffer)
-      const convertedPath = await convertHwpToHwpx(uploadedHwpPath, workDirectory, { signal })
-      if (convertedPath) {
-        templatePath = convertedPath
-        templateMode = 'converted-hwp'
+      templatePath = await convertHwpToHwpx(uploadedHwpPath, workDirectory, { signal })
+      if (!templatePath) {
+        throw codedHttpError('업로드한 HWP 양식을 변환하지 못했습니다. HWPX로 저장한 뒤 다시 업로드해 주세요.', 422, 'HWP_TEMPLATE_CONVERSION_FAILED')
       }
+      templateMode = 'converted-hwp'
     }
 
     if (!sourceFile && sourceMode === 'hwpx-template') {
@@ -149,7 +147,8 @@ export async function buildHwpx({ title, sourceMode, sourceFile, diagramImages =
     const combined = parseSectionsPayload(rawSections, rawDiagrams, {
       onDiagramWarning: (err) => logger.warn({ err: err.message }, 'diagrams JSON parse failed — proceeding without diagrams')
     })
-    const requestedDiagramCount = combined?.filter((entry) => entry?._diagram === true).length || 0
+    const requestedDiagrams = combined?.filter((entry) => entry?._diagram === true) || []
+    const requestedDiagramCount = requestedDiagrams.length
     if (combined) {
       diagramPngPaths = await attachDiagramPngs(combined, diagramImages, workDirectory)
       sectionsJsonPath = path.join(workDirectory, `${crypto.randomUUID()}-sections.json`)
@@ -189,8 +188,11 @@ export async function buildHwpx({ title, sourceMode, sourceFile, diagramImages =
     const buildStarted = Date.now()
     const result = await runProcess(pythonCmd, args, repoRoot, { env: pythonEnv, signal })
     let diagramReport = null
+    let fieldWarnings = []
     try {
-      diagramReport = JSON.parse(await fs.readFile(reportJsonPath, 'utf-8'))
+      const { fieldWarnings: warnings = [], ...diagrams } = JSON.parse(await fs.readFile(reportJsonPath, 'utf-8'))
+      diagramReport = diagrams
+      fieldWarnings = Array.isArray(warnings) ? warnings : []
     } catch {
       diagramReport = null
     }
@@ -207,7 +209,11 @@ export async function buildHwpx({ title, sourceMode, sourceFile, diagramImages =
     if (requestedDiagramCount > 0 && (
       !diagramReport ||
       diagramReport.requestedCount !== requestedDiagramCount ||
-      diagramReport.embeddedCount !== requestedDiagramCount
+      diagramReport.embeddedCount !== requestedDiagramCount ||
+      requestedDiagrams.some((spec, index) => spec._tableRows && (
+        diagramReport.embedded?.[index]?.type !== spec.type ||
+        diagramReport.embedded[index].verifiedRowCount !== spec.data.length
+      ))
     )) {
       throw codedHttpError(
         '요청한 다이어그램을 문서에 모두 반영하지 못했습니다.',
@@ -223,7 +229,7 @@ export async function buildHwpx({ title, sourceMode, sourceFile, diagramImages =
 
     // v4: 생성된 HWPX 에 대해 native + polaris 검증 실행.
     // docType 이 지정되면 v4/specs/<docType>.json 으로 polaris 규칙 적용.
-    const validation = await validateHwpx(outputPath, { docType, signal })
+    const validation = await validateHwpx(outputPath, { docType, signal, fieldWarnings })
     if (!validation.ok) {
       throw codedHttpError(
         '생성된 문서가 형식 검증을 통과하지 못했습니다.',

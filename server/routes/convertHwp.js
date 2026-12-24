@@ -5,6 +5,7 @@ import { sendError, createHttpError } from '../lib/errors.js'
 import { requireSession } from '../lib/authGuard.js'
 import { generatedDirectory } from '../lib/paths.js'
 import { artifactOwnerId, authorizeArtifact, registerArtifact } from '../lib/artifacts.js'
+import { sessionPreviewOwner } from '../lib/guestPreview.js'
 import { requestAbortSignal } from '../lib/requestAbort.js'
 import { convertHwpxToHwp, isHwpConverterAvailable } from '../services/hwpConvert.js'
 
@@ -42,7 +43,7 @@ router.post('/api/convert-hwp', requireSession, async (req, res) => {
       throw createHttpError('HWPX 파일만 HWP로 변환할 수 있습니다.', 400)
     }
 
-    const sourceArtifact = await authorizeArtifact(fileName, req.user)
+    const sourceArtifact = await authorizeArtifact(fileName, req.user, sessionPreviewOwner(req))
     if (!sourceArtifact) {
       throw createHttpError('변환할 HWPX 파일을 찾을 수 없습니다.', 404)
     }

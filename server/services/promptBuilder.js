@@ -14,10 +14,10 @@ export function buildPrompt({ effectiveText, hasUploadedTemplate, title, docLabe
     guidance ? `문서 유형 지침: ${guidance}` : '',
     docFieldLines || ''
   ].filter(Boolean).join('\n')
-  // v3 P1: 템플릿 본문 슬롯 수가 감지되면 해당 섹션 수만큼 필수 반환
-  const sectionCountGuide = templateBodySlots && templateBodySlots > 0
-    ? `업로드한 템플릿에는 약 ${templateBodySlots}개의 본문 단락 슬롯이 있습니다. 이를 고려해 섹션을 충분히(최소 5개 이상) 구성하되, 각 섹션의 body 에는 3~5개의 완결된 문장(마침표로 구분)을 포함하세요.`
-    : `섹션은 5개 이상 구성하고, 각 섹션 body 에는 3~5개의 완결된 문장(마침표로 구분)을 포함하세요.`
+  const sectionCountGuide = hasUploadedTemplate
+    ? '원본 목차의 항목 수와 순서를 유지하고 각 항목의 입력 공간에 맞게 본문을 작성하세요.'
+      + (templateBodySlots > 0 ? ` 본문 단락 공간은 약 ${templateBodySlots}개이며 한 항목에 여러 단락이 있을 수 있습니다.` : '')
+    : '섹션은 5개 이상 구성하고, 각 섹션 body 에는 3~5개의 완결된 문장을 포함하세요.'
 
   const sharedDiagramSpec = `${sectionCountGuide}
 
@@ -36,7 +36,7 @@ export function buildPrompt({ effectiveText, hasUploadedTemplate, title, docLabe
 {
   "summary": "문서 전체 요약 (1~2문장)",
   "sections": [
-    {"heading": "섹션 제목", "body": "해당 섹션 본문 내용 (3~5문장, 마침표 구분)"}
+    {"heading": "섹션 제목", "body": "해당 섹션의 본문 내용"}
   ],
   "diagrams": [
     {"_diagram": true, "afterSection": "해당 섹션 제목", "type": "flowchart|timeline|comparison", "title": "다이어그램 제목", "data": []}

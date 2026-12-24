@@ -1,5 +1,6 @@
 import { createHttpError } from './errors.js'
 import { ValidationError, normalizeSections, normalizeDiagrams } from '../../shared/schema.js'
+import { diagramTableRows, isEditableDiagram } from '../../shared/diagramTables.js'
 
 /**
  * @typedef {Object} CombinedEntry
@@ -58,5 +59,7 @@ export function parseSectionsPayload(rawSections, rawDiagrams, { onDiagramWarnin
     onDiagramWarning?.(err)
   }
 
-  return [...sections, ...diagrams]
+  return [...sections, ...diagrams.map((diagram) => isEditableDiagram(diagram.type)
+    ? { ...diagram, _tableRows: diagramTableRows(diagram) }
+    : diagram)]
 }

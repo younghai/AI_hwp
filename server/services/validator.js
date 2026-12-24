@@ -53,7 +53,7 @@ async function runNativeValidator(hwpxPath, signal) {
   const documentViolationExit = result.reason === 'exit 1' && hasErrors
   if (!result.ok && !documentViolationExit) throw validationUnavailable()
   if (result.ok && parsed.ok === false) throw validationUnavailable()
-  return { violations }
+  return { violations, budgetChecks: parsed.budgetChecks }
 }
 
 /**
@@ -67,14 +67,16 @@ async function runNativeValidator(hwpxPath, signal) {
  *     engines: [{ name, available, violationCount, note? }]
  *   }
  */
-export async function validateHwpx(hwpxPath, { docType, signal } = {}) {
+export async function validateHwpx(hwpxPath, { docType, signal, fieldWarnings = [] } = {}) {
   const [native, polaris] = await Promise.all([
     runNativeValidator(hwpxPath, signal),
     validateWithPolarisDvc(hwpxPath, { docType, signal })
   ])
 
   const polarisViolations = (polaris.violations || []).map((v) => ({ ...v, source: 'polaris-dvc' }))
-  const violations = [...native.violations, ...polarisViolations]
+  const mappingWarnings = fieldWarnings
+    .filter((value) => isViolation(value) && value.axis === 'content' && value.severity === 'warning')
+  const violations = [...native.violations, ...mappingWarnings, ...polarisViolations]
   const errorCount = violations.filter((v) => v.severity === 'error').length
   const warningCount = violations.filter((v) => v.severity === 'warning').length
 
@@ -83,6 +85,7 @@ export async function validateHwpx(hwpxPath, { docType, signal } = {}) {
     errorCount,
     warningCount,
     violations,
+    ...(native.budgetChecks && { budgetChecks: native.budgetChecks }),
     engines: [
       { name: 'v3-native', available: true, violationCount: native.violations.length },
       {

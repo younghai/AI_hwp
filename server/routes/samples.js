@@ -41,6 +41,14 @@ const SAMPLES = [
     fileName: 'gonmun-sample.hwpx',
     docType: 'gonmun',
     suggestedTitle: '신규 사업 추진 보고서'
+  },
+  {
+    id: 'gonmun-contact',
+    label: '공문 담당자 지정 입력',
+    description: '같은 이름의 담당자 두 칸 중 하나를 골라 수정합니다.',
+    fileName: 'gonmun-contact-sample.hwpx',
+    docType: 'gonmun',
+    workMode: 'form-fill'
   }
 ]
 

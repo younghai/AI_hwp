@@ -3,7 +3,8 @@
 // "생성은 엄격, 내보내기는 느슨" 하던 3중 계약 드리프트가 사라진다.
 // 의존성 0 (Zod 등 금지 — 프로젝트 no-framework 원칙).
 
-import { MAX_DIAGRAMS } from './limits.js'
+import { MAX_DIAGRAMS, MAX_EDITABLE_TABLE_ROWS } from './limits.js'
+import { EDITABLE_DIAGRAM_TYPES } from './diagramTables.js'
 
 export class ValidationError extends Error {
   constructor(message, path) {
@@ -13,7 +14,7 @@ export class ValidationError extends Error {
   }
 }
 
-export const DIAGRAM_TYPES = ['flowchart', 'timeline', 'comparison']
+export const DIAGRAM_TYPES = ['flowchart', ...EDITABLE_DIAGRAM_TYPES]
 
 function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -69,6 +70,9 @@ export function normalizeDiagram(spec) {
   const afterSection = typeof spec.afterSection === 'string' ? spec.afterSection.trim() : ''
   const afterSectionId = typeof spec.afterSectionId === 'string' ? spec.afterSectionId.trim() : ''
   const data = Array.isArray(spec.data) ? spec.data : []
+  if (EDITABLE_DIAGRAM_TYPES.includes(type) && data.some((row) => !isPlainObject(row))) {
+    throw new ValidationError('표의 각 행에는 항목과 셀 값이 필요합니다.', '$.diagrams')
+  }
   return {
     _diagram: true,
     type,
@@ -84,5 +88,11 @@ export function normalizeDiagrams(raw) {
   if (list.length > MAX_DIAGRAMS) {
     throw new ValidationError(`다이어그램은 최대 ${MAX_DIAGRAMS}개까지 사용할 수 있습니다.`, '$.diagrams')
   }
-  return list.map((spec) => normalizeDiagram(spec)).filter(Boolean)
+  const diagrams = list.map((spec) => normalizeDiagram(spec)).filter(Boolean)
+  // Each input row expands into multiple HWPX cell trees in the builder and preview.
+  const tableRows = diagrams.reduce((total, spec) => total + (EDITABLE_DIAGRAM_TYPES.includes(spec.type) ? spec.data.length : 0), 0)
+  if (tableRows > MAX_EDITABLE_TABLE_ROWS) {
+    throw new ValidationError(`일정표와 비교표는 문서당 합계 ${MAX_EDITABLE_TABLE_ROWS.toLocaleString('ko-KR')}행까지 지원합니다.`, '$.diagrams')
+  }
+  return diagrams
 }

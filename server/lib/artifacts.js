@@ -99,7 +99,7 @@ export async function removeArtifactMetadata(fileName) {
   await fs.rm(artifactMetadataPath(fileName), { force: true })
 }
 
-export async function authorizeArtifact(fileName, user) {
+export async function authorizeArtifact(fileName, user, previewOwnerId = null) {
   const artifact = await existingArtifact(fileName)
   if (!artifact) return null
   if (AUTH_MODE === 'local') return { ...artifact, metadata: await readArtifactMetadata(fileName) }
@@ -107,11 +107,20 @@ export async function authorizeArtifact(fileName, user) {
   const ownerId = artifactOwnerId(user)
   if (!ownerId) return null
   const metadata = await readArtifactMetadata(fileName)
-  if (!metadata || metadata.ownerId !== ownerId) return null
+  if (!metadata || (metadata.ownerId !== ownerId && metadata.ownerId !== previewOwnerId)) return null
   return { ...artifact, metadata }
 }
 
-export async function listAuthorizedArtifacts(user, { limit = 20, extension = null } = {}) {
+export async function authorizeGuestPreview(fileName, ownerId) {
+  if (!ownerId) return null
+  const artifact = await existingArtifact(fileName)
+  if (!artifact) return null
+  const metadata = await readArtifactMetadata(fileName)
+  if (metadata?.kind !== 'generated-hwpx' || metadata.ownerId !== ownerId) return null
+  return { ...artifact, metadata }
+}
+
+export async function listAuthorizedArtifacts(user, { limit = 20, extension = null, previewOwnerId = null } = {}) {
   let names
   try {
     names = await fs.readdir(generatedDirectory)
@@ -127,7 +136,7 @@ export async function listAuthorizedArtifacts(user, { limit = 20, extension = nu
   const authorized = []
   for (let offset = 0; offset < candidates.length; offset += HISTORY_SCAN_CONCURRENCY) {
     const batch = candidates.slice(offset, offset + HISTORY_SCAN_CONCURRENCY)
-    const results = await Promise.all(batch.map((name) => authorizeArtifact(name, user)))
+    const results = await Promise.all(batch.map((name) => authorizeArtifact(name, user, previewOwnerId)))
     authorized.push(...results.filter(Boolean))
   }
 

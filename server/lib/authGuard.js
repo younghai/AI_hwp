@@ -1,10 +1,8 @@
 import { getSession } from './session.js'
 import { AUTH_MODE, SESSION_COOKIE } from './config.js'
 
-// AUTH_MODE=local (default) keeps the localhost single-user experience friction-
-// less: routes pass through without a session. AUTH_MODE=protected enforces a
-// valid session cookie on state-changing / cost-incurring routes, which is what
-// an external deployment must run with (review BE-01/BE-02).
+// Routes using requireSession allow local single-user requests and require a
+// valid session in protected deployments (review BE-01/BE-02).
 export { AUTH_MODE, SESSION_COOKIE }
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', '[::1]', 'localhost'])

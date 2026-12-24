@@ -3,7 +3,7 @@ import { AI_PROVIDERS } from '../lib/providers-config.js'
 import { parseSettingsOverrides, writeEnvFile } from '../lib/env.js'
 import { sendError } from '../lib/errors.js'
 import { callAnthropic, callOpenAICompatible } from '../services/ai.js'
-import { isHwpConverterAvailable } from '../services/hwpConvert.js'
+import { isHwpConverterAvailable, isMarkdownExtractorAvailable } from '../services/hwpConvert.js'
 import { AUTH_MODE, requireSession, currentUser, tokenOwnerKey } from '../lib/authGuard.js'
 import { hasOAuthToken } from '../lib/oauthTokens.js'
 
@@ -28,6 +28,8 @@ router.get('/api/providers', (req, res) => {
     providers: list,
     capabilities: {
       hwpConvert: isHwpConverterAvailable(),
+      markdownExtract: isMarkdownExtractorAvailable(),
+      requiresSession: AUTH_MODE === 'protected',
       settingsWritable: AUTH_MODE === 'local'
     }
   })

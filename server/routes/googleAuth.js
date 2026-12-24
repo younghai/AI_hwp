@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import crypto from 'crypto'
 import { createSession, getSession, destroySession } from '../lib/session.js'
+import { clearGuestPreview, ensureGuestPreviewOwner, guestPreviewOwner } from '../lib/guestPreview.js'
 import { createOAuthStateStore, oauthCorrelationCookieName } from '../lib/oauth.js'
 import { popupResultPage } from '../lib/popupPage.js'
 import { AUTH_MODE, CLIENT_ORIGIN, OAUTH_REDIRECT_BASE, IS_PRODUCTION, SESSION_COOKIE } from '../lib/config.js'
@@ -170,8 +171,9 @@ router.get('/auth/google/callback', async (req, res) => {
       picture: userData.picture
     }
     if (!user.id || !user.email) return res.send(resultPage(false, 'Google 계정 식별 정보를 확인하지 못했습니다.'))
-    const sid = createSession(user)
+    const sid = createSession(user, { previewOwnerId: guestPreviewOwner(req) })
     if (!sid) return res.status(503).send(resultPage(false, '로그인 세션이 가득 찼습니다. 잠시 후 다시 시도해 주세요.'))
+    clearGuestPreview(req, res)
     res.cookie(SESSION_COOKIE, sid, cookieOptions())
     res.send(resultPage(true, `${user.name || user.email}님, 환영합니다!`))
   } catch (err) {
@@ -194,6 +196,8 @@ if (ALLOW_MOCK) {
 router.get('/api/me', (req, res) => {
   const sid = req.cookies?.[SESSION_COOKIE]
   const user = getSession(sid)
+  if (!user && AUTH_MODE === 'protected') ensureGuestPreviewOwner(req, res)
+  res.set('Cache-Control', 'private, no-store')
   res.json({ ok: true, user })
 })
 

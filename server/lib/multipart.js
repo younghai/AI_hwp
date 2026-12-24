@@ -95,7 +95,9 @@ export function createBoundedMultipart({
       fileSize: largestFile,
       files: maxFiles,
       fields: maxFields,
-      parts: maxFiles + maxFields,
+      // Busboy emits partsLimit at equality, including the final accepted part.
+      // The individual files/fields limits still enforce the exact counts.
+      parts: maxFiles + maxFields + 1,
       fieldSize: maxFieldBytes,
       fieldArrayIndexLimit: maxFieldArrayIndex
     }

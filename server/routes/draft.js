@@ -1,13 +1,19 @@
 import { Router } from 'express'
 import { buildDraftWithAI, regenerateSectionWithAI } from '../services/draft.js'
 import { sendError } from '../lib/errors.js'
-import { requireSession, tokenOwnerKey } from '../lib/authGuard.js'
+import { currentUser, requireSession, tokenOwnerKey } from '../lib/authGuard.js'
 import { record } from '../lib/metrics.js'
 import { requestAbortSignal } from '../lib/requestAbort.js'
 
 const router = Router()
 
-router.post('/api/generate-draft', requireSession, async (req, res) => {
+function allowDemoOrRequireSession(req, res, next) {
+  if (req.body?.aiProvider !== 'mock') return requireSession(req, res, next)
+  req.user = currentUser(req)
+  return next()
+}
+
+router.post('/api/generate-draft', allowDemoOrRequireSession, async (req, res) => {
   const signal = requestAbortSignal(req, res)
   try {
     const draft = await buildDraftWithAI(req.body || {}, { userKey: tokenOwnerKey(req.user), signal })
@@ -21,7 +27,7 @@ router.post('/api/generate-draft', requireSession, async (req, res) => {
 
 // Streaming variant (review B2): emits SSE progress events (phase/attempt/elapsed)
 // during generation, then a final `result` or `error` event.
-router.post('/api/generate-draft/stream', requireSession, async (req, res) => {
+router.post('/api/generate-draft/stream', allowDemoOrRequireSession, async (req, res) => {
   const signal = requestAbortSignal(req, res)
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -47,7 +53,7 @@ router.post('/api/generate-draft/stream', requireSession, async (req, res) => {
   }
 })
 
-router.post('/api/regenerate-section', requireSession, async (req, res) => {
+router.post('/api/regenerate-section', allowDemoOrRequireSession, async (req, res) => {
   // Section-regenerate rate is a prompt-quality signal (review C4): a high rate
   // vs. ai_draft count means users often reject the first section output.
   const started = Date.now()

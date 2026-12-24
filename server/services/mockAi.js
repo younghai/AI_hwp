@@ -7,10 +7,7 @@
 // the SAME tryExtractJson + validateDraftPayload pipeline as a real provider,
 // so a bug in this generator surfaces as a validation error, not silent junk.
 //
-// No diagrams are emitted: diagram embedding depends on the (optional) cairosvg
-// native lib, and a mock diagram would risk the "preview = download" invariant
-// in environments without it. Keeping the demo diagram-free makes it reliable
-// everywhere.
+// A report can demonstrate native tables without any raster dependencies.
 
 // Per-section sentence templates, keyed by position so adjacent sections read
 // differently (avoids repetitive-looking output). `{s}` = section heading,
@@ -50,7 +47,7 @@ function fill(template, { s, c, d }) {
 /**
  * Build a demo draft object matching the validateDraftPayload contract.
  * @param {{ toc: string[], title: string, docLabel: string, companyName: string, goal?: string }} ctx
- * @returns {{ summary: string, sections: Array<{heading:string, body:string}>, diagrams: [] }}
+ * @returns {{ summary: string, sections: Array<{heading:string, body:string}>, diagrams: Array }}
  */
 export function mockDraftJson({ toc, docLabel, companyName, goal }) {
   const headings = (Array.isArray(toc) && toc.length ? toc : ['개요', '핵심 내용', '실행 계획'])
@@ -65,7 +62,17 @@ export function mockDraftJson({ toc, docLabel, companyName, goal }) {
   const summary = `(데모) ${companyName || '회사명'} 기준으로 ${docLabel || '문서'} 초안을 예시로 생성했습니다.`
     + (goal ? ` 요청: ${goal.slice(0, 60)}` : '')
 
-  return { summary, sections, diagrams: [] }
+  const diagrams = docLabel === '보고서' ? [
+    {
+      type: 'comparison', title: '업무 처리 비교 예시', afterSection: headings[1] || headings[0],
+      data: [{ label: '검토 기록', a: '개별 문서 기록', b: '공통 양식에 기록' }]
+    },
+    {
+      type: 'timeline', title: '추진 일정 예시', afterSection: headings[2] || headings.at(-1),
+      data: [{ date: '1주차', label: '요구사항 확인' }, { date: '2주차', label: '초안 검토' }]
+    }
+  ] : []
+  return { summary, sections, diagrams }
 }
 
 /**

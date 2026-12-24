@@ -9,7 +9,7 @@ import { MAX_UPLOAD_BYTES } from '../../shared/limits.js'
 import { workDirectory } from '../lib/paths.js'
 import { createBoundedMultipart } from '../lib/multipart.js'
 import { requestAbortSignal } from '../lib/requestAbort.js'
-import { extractMarkdown, isHwpConverterAvailable } from '../services/hwpConvert.js'
+import { extractMarkdown, isMarkdownExtractorAvailable } from '../services/hwpConvert.js'
 
 // 프롬프트로 흘러갈 상한보다 넉넉하되 폭주는 차단 — 클라이언트가 최종 예산
 // (extractText.js MAX_SOURCE_TEXT_CHARS)으로 다시 자른다.
@@ -45,7 +45,7 @@ router.post('/api/extract', requireSession, uploadExtractFile, async (req, res) 
     file.originalname = decodeOriginalName(file.originalname)
     assertValidUpload(file)
 
-    if (!isHwpConverterAvailable()) {
+    if (!isMarkdownExtractorAvailable()) {
       return res.json({ ok: false, reason: 'unavailable' })
     }
 

@@ -89,6 +89,7 @@ export const COST_LIMITED_PATHS = [
   '/api/regenerate-section',
   '/api/export-hwpx',
   '/api/extract',
+  '/api/form-cells',
   '/api/convert-hwp',
   '/api/test-provider'
 ]
