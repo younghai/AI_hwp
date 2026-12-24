@@ -12,6 +12,13 @@ export function providerListErrorMessage() {
 export function diagramReportFeedback(dr) {
   if (!dr || dr.requestedCount <= 0) return null
   if (dr.embeddedCount === dr.requestedCount) {
+    const tables = (dr.embedded || []).filter(({ source }) => source === 'native-table')
+    if (tables.length > 0) {
+      const counts = tables.filter((table) => Number.isInteger(table.verifiedRowCount))
+        .map((table) => `${table.type === 'timeline' ? '일정표' : '비교표'} ${table.verifiedRowCount}행`)
+      const verified = counts.length ? ` 저장 확인 · ${counts.join(', ')}` : ''
+      return { kind: 'info', text: `한글에서 셀을 수정할 수 있는 표 ${tables.length}개가 문서에 들어갔습니다.${verified}` }
+    }
     return {
       kind: 'info',
       text: `다이어그램 ${dr.embeddedCount}/${dr.requestedCount}개가 문서에 반영되었습니다.`

@@ -142,8 +142,8 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: color-mix(in srgb, var(--bg) 96%, transparent);
-  backdrop-filter: blur(12px);
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(4px);
 }
 
 .login-card {
@@ -151,17 +151,13 @@ textarea {
   max-width: 420px;
   padding: 40px 34px;
   border-radius: var(--radius-lg);
-  background: var(--panel);
+  background: var(--surface);
   border: 1px solid var(--line);
   box-shadow: var(--shadow);
   text-align: center;
 }
 
-.login-card .eyebrow {
-  margin-bottom: 14px;
-}
-
-.login-card h1 {
+.login-card h2 {
   margin: 0 0 14px;
   font-size: clamp(1.6rem, 3vw, 2.4rem);
   line-height: 1.05;
@@ -174,6 +170,26 @@ textarea {
   color: var(--muted);
   font-size: 1rem;
   line-height: 1.6;
+}
+
+.login-popup-error {
+  margin: 12px 0 0;
+  font-size: 0.9rem;
+  color: var(--text);
+}
+
+.login-dismiss-btn {
+  display: block;
+  margin: 14px auto 0;
+  padding: 6px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.login-dismiss-btn:hover {
+  text-decoration: underline;
 }
 
 .google-login-btn {
@@ -869,6 +885,11 @@ small.helper {
   height: auto;
 }
 
+.draft-diagram-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 0.88rem; }
+.draft-diagram-table caption { text-align: left; font-weight: 700; padding: 10px 12px; }
+.draft-diagram-table :is(th, td) { text-align: left; padding: 8px 12px; border: 1px solid var(--line); overflow-wrap: anywhere; }
+.draft-diagram-table th { background: var(--surface-sunken); }
+
 .uploader {
   position: relative;
   display: block;
@@ -1142,6 +1163,8 @@ small.helper {
   color: var(--muted);
 }
 .validation-empty { color: var(--muted); font-size: 0.92rem; margin: 0; }
+.validation-content { display: grid; gap: 6px; margin-bottom: 12px; }
+.validation-content .validation-violations { margin: 0; }
 .validation-axis-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .validation-axis-toggle {
   width: 100%; display: grid; grid-template-columns: 28px 1fr auto auto; align-items: center; gap: 10px;

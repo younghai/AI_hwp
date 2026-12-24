@@ -116,9 +116,9 @@ export function useDraft({ setParseStatus, onDraftInvalidated }) {
     }
   }
 
-  async function buildHwpx({ draftOverride, sourceFile, sourceInsight, docType, docFields }) {
+  async function buildHwpx({ draftOverride, sourceFile, sourceInsight, docType, docFields, formPatch }) {
     const activeDraft = draftRef.current || draftOverride
-    if (!activeDraft || !sourceFile) {
+    if ((!activeDraft && !formPatch) || !sourceFile) {
       setParseStatus('먼저 문서를 업로드하고 초안을 생성해 주세요.')
       return null
     }
@@ -132,7 +132,7 @@ export function useDraft({ setParseStatus, onDraftInvalidated }) {
     setExportState({ ...EXPORT_INITIAL, loading: true })
 
     try {
-      const formData = await buildExportFormData({ draft: activeDraft, sourceFile, sourceInsight, docType, docFields, signal: controller.signal })
+      const formData = await buildExportFormData({ draft: activeDraft, sourceFile, sourceInsight, docType, docFields, formPatch, signal: controller.signal })
       if (draftRevisionRef.current !== buildRevision || exportControllerRef.current !== controller) return { stale: true }
 
       const response = await fetch('/api/export-hwpx', { method: 'POST', body: formData, signal: controller.signal })
@@ -143,11 +143,14 @@ export function useDraft({ setParseStatus, onDraftInvalidated }) {
       const diagramIncomplete = Boolean(diagramReport && diagramReport.embeddedCount < diagramReport.requestedCount)
       const result = {
         url: diagramIncomplete ? '' : payload.downloadUrl,
+        previewUrl: diagramIncomplete ? '' : (payload.previewUrl || payload.downloadUrl),
         generatedUrl: payload.downloadUrl,
         fileName: payload.fileName,
         message: payload.message,
         validation: payload.validation || null,
         diagramReport,
+        changedCells: payload.changedCells,
+        verifiedCellCount: payload.verifiedCellCount,
         incomplete: diagramIncomplete,
         revision: buildRevision
       }

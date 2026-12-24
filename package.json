@@ -5,7 +5,7 @@
   "packageManager": "pnpm@10.32.1",
   "scripts": {
     "dev": "concurrently -n server,client -c blue,green \"PORT=8792 pnpm -C server dev\" \"pnpm -C client dev\"",
-    "dev:auto": "concurrently \"PORT=8793 CLIENT_ORIGIN=http://127.0.0.1:5193 OAUTH_REDIRECT_BASE=http://127.0.0.1:8793 pnpm -C server dev\" \"VITE_SERVER_PORT=8793 VITE_AUTO_LOGIN=true pnpm -C client dev -- --port 5193\"",
+    "dev:auto": "concurrently \"PORT=8793 CLIENT_ORIGIN=http://127.0.0.1:5193 OAUTH_REDIRECT_BASE=http://127.0.0.1:8793 pnpm -C server dev\" \"VITE_SERVER_PORT=8793 pnpm -C client dev -- --port 5193\"",
     "dev:client": "pnpm -C client dev",
     "dev:server": "pnpm -C server dev",
     "build": "pnpm -C client build",

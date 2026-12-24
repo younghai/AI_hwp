@@ -10,17 +10,18 @@ const ORDER = STAGES.map((s) => s.key)
 // Which stages count as "work in progress" (cancelable). `done`/`error`/`idle` do not.
 const ACTIVE = new Set(ORDER)
 
-export function ProgressStepper({ stage, onCancel }) {
+export function ProgressStepper({ stage, fillMode, onCancel }) {
   if (!stage || stage === 'idle') return null
 
-  const currentIdx = ORDER.indexOf(stage)
+  const steps = fillMode ? STAGES.filter((step) => step.key !== 'generating') : STAGES
+  const currentIdx = steps.findIndex((step) => step.key === stage)
   const isActive = ACTIVE.has(stage)
   const isError = stage === 'error'
 
   return (
     <div className="progress-stepper" role="status" aria-live="polite">
       <ol className="progress-steps">
-        {STAGES.map((s, idx) => {
+        {steps.map((s, idx) => {
           const state =
             stage === 'done' || idx < currentIdx ? 'complete'
               : idx === currentIdx ? (isError ? 'error' : 'current')

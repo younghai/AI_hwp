@@ -1,59 +1,29 @@
-import { useEffect, useRef } from 'react'
+import { useRef, useState } from 'react'
+import { useFocusTrap } from '../hooks/useFocusTrap.js'
 
-export function LoginOverlay({ onLogin, user }) {
+export function LoginOverlay({ onLogin, onClose }) {
   const overlayRef = useRef(null)
-  const triggerRef = useRef(null)
-
-  useEffect(() => {
-    const overlay = overlayRef.current
-    if (!overlay) return
-
-    triggerRef.current = document.activeElement
-    const firstBtn = overlay.querySelector('button')
-    firstBtn?.focus()
-
-    function handleKeyDown(e) {
-      if (e.key === 'Escape') {
-        onLogin()
-        return
-      }
-      if (e.key !== 'Tab') return
-
-      const focusable = overlay.querySelectorAll(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-      )
-      if (focusable.length === 0) return
-
-      const first = focusable[0]
-      const last = focusable[focusable.length - 1]
-
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault()
-        last.focus()
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault()
-        first.focus()
-      }
-    }
-
-    overlay.addEventListener('keydown', handleKeyDown)
-    return () => {
-      overlay.removeEventListener('keydown', handleKeyDown)
-      triggerRef.current?.focus()
-    }
-  }, [onLogin])
-
-  if (user) return null
+  const [popupBlocked, setPopupBlocked] = useState(false)
+  useFocusTrap(overlayRef, true)
 
   return (
-    <div className="login-overlay" ref={overlayRef} role="dialog" aria-modal="true" aria-label="로그인">
+    <div
+      className="login-overlay"
+      ref={overlayRef}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="download-login-title"
+      aria-describedby="download-login-description"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') onClose()
+      }}
+    >
       <div className="login-card">
-        <p className="eyebrow">AI Document Studio</p>
-        <h1>HWP / HWPX 문서 자동화</h1>
-        <p className="login-desc">
-          문서 업로드와 AI 초안 생성을 시작하려면 Google 계정으로 로그인하세요.
+        <h2 id="download-login-title">다운로드하려면 로그인하세요</h2>
+        <p className="login-desc" id="download-login-description">
+          Google 계정으로 로그인하면 지금 만든 문서를 받을 수 있습니다.
         </p>
-        <button type="button" className="google-login-btn" onClick={onLogin}>
+        <button type="button" className="google-login-btn" onClick={() => setPopupBlocked(onLogin({ keepWorkspace: true }) === false)}>
           <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
             <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
             <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
@@ -62,6 +32,8 @@ export function LoginOverlay({ onLogin, user }) {
           </svg>
           Google 로그인
         </button>
+        {popupBlocked && <p className="login-popup-error" role="alert">브라우저에서 팝업을 허용한 뒤 다시 시도해 주세요.</p>}
+        <button type="button" className="login-dismiss-btn" onClick={onClose}>나중에</button>
       </div>
     </div>
   )

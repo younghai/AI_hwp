@@ -59,11 +59,11 @@ describe('mode banner', () => {
     expect(screen.getByText(/업로드한 HWP를 HWPX로 변환해 원본 서식·표·이미지를 유지하고 본문만 AI로 채웁니다/)).toBeInTheDocument()
   })
 
-  it('keeps the new-form warning when the converter is unavailable', () => {
+  it('offers HWPX upload when HWP conversion is unavailable', () => {
     renderControlPanel({ mode: 'hwp-source', hwpConvertAvailable: false })
 
     expect(screen.getByRole('status')).toHaveClass('mode-banner--source')
-    expect(screen.getByText('새 양식 생성 모드')).toBeInTheDocument()
-    expect(screen.getByText(/원본 서식은 유지되지 않습니다/)).toBeInTheDocument()
+    expect(screen.getByText('HWP 변환 불가')).toBeInTheDocument()
+    expect(screen.getByText(/원본을 HWPX로 저장한 뒤 다시 업로드/)).toBeInTheDocument()
   })
 })

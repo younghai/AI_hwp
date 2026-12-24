@@ -74,6 +74,19 @@ describe('buildExportFormData', () => {
     expect(form.getAll('diagramImages')).toEqual([])
   })
 
+  it('keeps table data and rasterizes only the flowchart at its original index', async () => {
+    const timeline = { type: 'timeline', data: [{ label: '착수', date: '1주차' }] }
+    const comparison = { type: 'comparison', data: [{ label: '기간', a: 7, b: 3 }] }
+    const flowchart = draftFixture().diagrams[0]
+    const diagrams = [timeline, flowchart, comparison]
+
+    const form = await buildExportFormData({ draft: draftFixture({ diagrams }), sourceFile, sourceInsight })
+
+    expect(JSON.parse(form.get('diagrams'))).toEqual(diagrams)
+    expect(form.getAll('diagramImages').map((file) => file.name)).toEqual(['diagram-1.png'])
+    expect(renderDiagramSvg).toHaveBeenCalledExactlyOnceWith(flowchart)
+  })
+
   it('omits only the failed diagram image and keeps the remaining fields', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.mocked(svgToPngBlob).mockRejectedValueOnce(new Error('canvas failed'))

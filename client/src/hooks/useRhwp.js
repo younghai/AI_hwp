@@ -15,6 +15,42 @@ const SOURCE_INITIAL = { fileName: '', pageCount: 0, previewSvg: '', extractedTe
 const MAX_CONTEXT_PAGES = 50
 const MAX_CONTEXT_CHARS = MAX_SOURCE_TEXT_CHARS
 
+async function readLocalText({ document, totalPages, initialText, shouldStop }) {
+  const pages = [initialText]
+  let total = initialText.length
+  const pageLimit = Math.min(totalPages, MAX_CONTEXT_PAGES)
+  for (let i = 1; i < pageLimit && total < MAX_CONTEXT_CHARS; i += 1) {
+    if (shouldStop()) return ''
+    const text = extractTextFromSvg(document.renderPageSvg(i))
+    pages.push(text)
+    total += text.length + 1
+    if (i % 5 === 0) await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+  return pages.join('\n').trim().slice(0, MAX_CONTEXT_CHARS)
+}
+
+async function resolveSourceText({ file, document, totalPages, initialText, serverExtract, signal }) {
+  let markdown
+  const serverResult = serverExtract
+    ? fetchServerExtract(file, { signal }).catch(() => null).then((result) => {
+      const picked = pickSourceText('', result)
+      if (picked.engine === 'hwpconverter') markdown = picked
+    })
+    : null
+
+  // Publish the preview before rendering more pages, and skip that work for fast Markdown responses.
+  if (serverResult || totalPages > 1) {
+    const nextTask = new Promise((resolve) => setTimeout(resolve, 0))
+    await (serverResult ? Promise.race([serverResult, nextTask]) : nextTask)
+  }
+  const shouldStop = () => signal.aborted || Boolean(markdown)
+  const localRead = shouldStop() ? '' : readLocalText({ document, totalPages, initialText, shouldStop })
+  const [local] = await Promise.allSettled([localRead, serverResult])
+  if (markdown) return markdown
+  if (local.status === 'rejected') throw local.reason
+  return { text: local.value, engine: 'rhwp' }
+}
+
 export function useRhwp() {
   const docRef = useRef(null)
   const builtDocRef = useRef(null)
@@ -84,84 +120,25 @@ export function useRhwp() {
         mode: isHwpx ? 'hwpx-template' : 'hwp-source'
       }
       setSourceInsight(insight)
+      setParseStatus('첫 페이지를 표시했습니다. 초안에 사용할 원문을 추출하는 중입니다...')
+
+      const picked = await resolveSourceText({ file, document, totalPages, initialText: firstPageText, serverExtract, signal: controller.signal })
+      if (controller.signal.aborted || parseJobRef.current !== jobId) return null
+      const finalInsight = { ...insight, extractedText: picked.text, extractEngine: picked.engine }
+      setSourceInsight(finalInsight)
       setParsedFile(file)
-      setParseStatus(isHwpx
+      const status = isHwpx
         ? 'HWPX 양식이 분석되었습니다. 업로드한 양식을 결과 문서 템플릿으로 재사용할 수 있습니다.'
         : 'HWP 문서가 분석되었습니다. 원문 내용을 바탕으로 새 HWPX 초안을 생성합니다.'
-      )
-
-      void enrichSourceText({ file, document, totalPages, initialText: firstPageText, jobId, serverExtract, signal: controller.signal })
-      return insight
+      setParseStatus(picked.engine === 'hwpconverter' ? `${status} · 표 구조 보존 추출 적용` : status)
+      return finalInsight
     } catch (error) {
       if (error.name === 'AbortError' || controller.signal.aborted || parseJobRef.current !== jobId) return null
+      controller.abort()
       console.error('[useRhwp] parseFile failed:', error)
       setParseStatus(`문서 분석에 실패했습니다: ${error.message}`)
       return null
     }
-  }
-
-  // HC-2: 변환기가 있는 서버에서 표 구조 보존 MD 를 받아 프롬프트 원문을 교체.
-  // 미리보기에는 관여하지 않는다. 실패/빈 결과는 완전 no-op (flat 유지).
-  async function enrichSourceText({ file, document, totalPages, initialText, jobId, serverExtract, signal }) {
-    if (!serverExtract) {
-      await enrichAdditionalPages({ document, totalPages, initialText, jobId })
-      return
-    }
-    let serverWon = false
-    const serverResult = adoptServerExtract({ file, jobId, signal }).then((adopted) => {
-      serverWon = adopted
-      return adopted
-    })
-    await Promise.race([serverResult, new Promise((resolve) => setTimeout(resolve, 0))])
-    if (serverWon) return
-    await enrichAdditionalPages({ document, totalPages, initialText, jobId, shouldStop: () => serverWon })
-  }
-
-  async function adoptServerExtract({ file, jobId, signal }) {
-    let result
-    try {
-      result = await fetchServerExtract(file, { signal })
-    } catch (error) {
-      if (error.name === 'AbortError') return false
-      throw error
-    }
-    if (parseJobRef.current !== jobId) return false // 그 사이 다른 파일 선택됨
-    const picked = pickSourceText(null, result)
-    if (picked.engine !== 'hwpconverter') return false
-    setSourceInsight((current) => ({
-      ...current,
-      extractedText: picked.text,
-      extractEngine: 'hwpconverter'
-    }))
-    setParseStatus((prev) => prev.includes('표 구조 보존') ? prev : `${prev} · 표 구조 보존 추출 적용`)
-    return true
-  }
-
-  async function enrichAdditionalPages({ document, totalPages, initialText, jobId, shouldStop }) {
-    if (totalPages <= 1) return
-    // Extract the whole document (not just 3 pages) so the AI sees the full
-    // source, capped by a char budget + hard page cap to keep the prompt sane
-    // and the UI responsive on very large files. See review PO-02.
-    const pages = [initialText]
-    let total = initialText.length
-    const pageLimit = Math.min(totalPages, MAX_CONTEXT_PAGES)
-    for (let i = 1; i < pageLimit && total < MAX_CONTEXT_CHARS; i += 1) {
-      if (parseJobRef.current !== jobId || shouldStop?.()) return
-      const text = extractTextFromSvg(document.renderPageSvg(i))
-      pages.push(text)
-      total += text.length + 1
-      // Yield to the event loop periodically so a large doc doesn't freeze the UI.
-      if (i % 5 === 0) await new Promise((resolve) => setTimeout(resolve, 0))
-    }
-    if (parseJobRef.current !== jobId) return
-    setSourceInsight((current) => {
-      // 서버 MD(표 보존)가 이미 채택됐으면 flat 전체본으로 덮어쓰지 않는다 (HC-2).
-      if (current.extractEngine === 'hwpconverter') return current
-      return {
-        ...current,
-        extractedText: pages.join('\n').trim().slice(0, MAX_CONTEXT_CHARS)
-      }
-    })
   }
 
   async function renderBuiltHwpx(url, fileName) {

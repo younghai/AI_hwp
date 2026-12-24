@@ -35,7 +35,7 @@ function persistModel(providerKey, modelId) {
   } catch { /* ignore */ }
 }
 
-export function useProviders(onError) {
+export function useProviders(onError, userId) {
   const [providers, setProviders] = useState([])
   const [capabilities, setCapabilities] = useState({})
   const [aiProvider, setAiProviderState] = useState(readStoredProvider)
@@ -82,7 +82,7 @@ export function useProviders(onError) {
 
   useEffect(() => {
     refresh()
-  }, [refresh])
+  }, [refresh, userId])
 
   const activeProvider = providers.find((p) => p.key === aiProvider) || null
   // "Has a real key" — the demo provider (always configured) does not count, so

@@ -13,8 +13,10 @@ import { ToastContainer } from './components/Toast.jsx'
 import { RecoveryBanner } from './components/RecoveryBanner.jsx'
 import { useProviders } from './hooks/useProviders.js'
 import { useRhwp } from './hooks/useRhwp.js'
+import { useFormCells } from './hooks/useFormCells.js'
 import { useDraft } from './hooks/useDraft.js'
 import { useAuth } from './hooks/useAuth.js'
+import { useDownloadLogin } from './hooks/useDownloadLogin.js'
 import { useToast } from './hooks/useToast.js'
 import { useDocumentFlow } from './hooks/useDocumentFlow.js'
 import { providerListErrorMessage } from './lib/feedback.js'
@@ -24,6 +26,7 @@ export default function App() {
   const outputInvalidationRef = useRef(null)
 
   const [sourceFile, setSourceFile] = useState(null)
+  const [fillMode, setFillMode] = useState(false)
   const [docType, setDocType] = useState('report')
   const [companyName, setCompanyName] = useState('Bizmatrixx')
   const [goal, setGoal] = useState('업로드한 문서의 핵심 내용을 바탕으로 임원 검토용 초안을 만들어 주세요.')
@@ -41,18 +44,20 @@ export default function App() {
   }
 
   const { user, logout, loginWithPopup } = useAuth()
-  const autoLogin = import.meta.env.VITE_AUTO_LOGIN === 'true'
   const toast = useToast()
 
   const providersInfo = useProviders((err) => {
     console.warn('providers fetch failed', err)
     toast.error(providerListErrorMessage())
-  })
+  }, user?.id)
 
-  const usingDemo = !providersInfo.hasConfigured && providersInfo.hasDemo
+  const guestDemo = providersInfo.capabilities?.requiresSession === true && !user
+  const hasConfigured = providersInfo.hasConfigured && !guestDemo
+  const usingDemo = guestDemo || (!hasConfigured && providersInfo.hasDemo)
   const effectiveProvider = usingDemo ? 'mock' : providersInfo.aiProvider
   const effectiveModel = usingDemo ? 'mock' : providersInfo.aiModel
   const hwpConvertAvailable = Boolean(providersInfo.capabilities?.hwpConvert)
+  const markdownExtractAvailable = !guestDemo && Boolean(providersInfo.capabilities?.markdownExtract ?? hwpConvertAvailable)
   const rhwp = useRhwp()
   const draftApi = useDraft({
     setParseStatus: rhwp.setParseStatus,
@@ -61,28 +66,32 @@ export default function App() {
       outputInvalidationRef.current?.()
     }
   })
+  const formCells = useFormCells(fillMode ? sourceFile : null, draftApi.invalidateBuiltOutput)
+  const downloadLogin = useDownloadLogin({ user, outputUrl: draftApi.exportState.url })
   const flow = useDocumentFlow({
     rhwp,
     draftApi,
     toast,
     providersInfo: {
-      hasConfigured: providersInfo.hasConfigured, hasDemo: providersInfo.hasDemo, usingDemo,
-      effectiveProvider, effectiveModel, hwpConvertAvailable, openSettings: () => setShowSettings(true)
+      hasConfigured, hasDemo: providersInfo.hasDemo, usingDemo, guestDemo,
+      effectiveProvider, effectiveModel, markdownExtractAvailable, openSettings: () => setShowSettings(true)
     },
     previewPanelRef,
     outputInvalidationRef,
     form: {
       sourceFile, setSourceFile, docType, setDocType, companyName, goal, notes,
-      targetTitle, setTargetTitle, docFields
+      targetTitle, setTargetTitle, docFields, fillMode, formPatch: formCells.patch
     }
   })
 
   return (
     <ErrorBoundary>
       <div className="app-shell">
-        {autoLogin && <LoginOverlay onLogin={loginWithPopup} user={user} />}
+        {downloadLogin.showLogin && (
+          <LoginOverlay onLogin={loginWithPopup} onClose={downloadLogin.dismissLogin} />
+        )}
       <TopBar
-        hasConfigured={providersInfo.hasConfigured}
+        hasConfigured={hasConfigured}
         usingDemo={usingDemo}
         activeProviderLabel={providersInfo.activeProvider?.label}
         onOpenSettings={() => setShowSettings(true)}
@@ -103,7 +112,18 @@ export default function App() {
 
       <main className="workspace">
         <ControlPanel
-          onFileSelect={flow.handleFileSelect}
+          onFileSelect={(file) => {
+            formCells.reset()
+            setFillMode(false)
+            flow.handleFileSelect(file)
+          }}
+          fillMode={fillMode} formCells={formCells}
+          onFillModeChange={(enabled) => {
+            formCells.reset()
+            flow.resetWorkMode()
+            setFillMode(enabled)
+          }}
+          onFill={flow.handleBuild}
           sourceFile={sourceFile}
           sourceInsight={rhwp.sourceInsight}
           docType={docType} setDocType={handleDocTypeChange}
@@ -113,12 +133,13 @@ export default function App() {
           targetTitle={targetTitle} setTargetTitle={setTargetTitle}
           goal={goal} setGoal={setGoal}
           notes={notes} setNotes={setNotes}
-          activeModels={providersInfo.activeModels} aiModel={providersInfo.aiModel} setAiModel={providersInfo.setAiModel}
+          activeModels={guestDemo ? [] : providersInfo.activeModels} aiModel={providersInfo.aiModel} setAiModel={providersInfo.setAiModel}
           hwpConvertAvailable={hwpConvertAvailable}
+          canGenerate={flow.sourceReady}
           onGenerate={flow.handleGenerate}
-          onDownload={flow.handleDownload}
-          onDownloadPdf={flow.handleDownloadPdf}
-          onDownloadHwp={flow.handleDownloadHwp}
+          onDownload={() => downloadLogin.requestDownload(flow.handleDownload)}
+          onDownloadPdf={() => downloadLogin.requestDownload(flow.handleDownloadPdf)}
+          onDownloadHwp={() => downloadLogin.requestDownload(flow.handleDownloadHwp)}
           canDownloadPdf={rhwp.builtPreview.svgs.length > 0}
           pdfBusy={flow.pdfBusy}
           hwpBusy={flow.hwpBusy}
@@ -130,26 +151,30 @@ export default function App() {
         />
 
         <div className="preview-column">
-          {draftApi.recoverable && !draftApi.draft && (
+          {!fillMode && draftApi.recoverable && !draftApi.draft && (
             <RecoveryBanner recoverable={draftApi.recoverable} onRecover={draftApi.recoverDraft} onDismiss={draftApi.dismissRecovery} />
           )}
 
-          {flow.showEmptyState && <EmptyState onTrySample={flow.handleTrySample} />}
+          {flow.showEmptyState && <EmptyState onTrySample={(selection) => {
+            formCells.reset()
+            setFillMode(selection.sample.workMode === 'form-fill')
+            flow.handleTrySample(selection)
+          }} />}
 
-          <ProgressStepper stage={flow.stage} onCancel={flow.handleCancel} />
+          <ProgressStepper stage={flow.stage} fillMode={fillMode} onCancel={flow.handleCancel} />
 
           <PreviewPanel
             ref={previewPanelRef}
             draft={draftApi.draft}
             sourceInsight={rhwp.sourceInsight}
-            docType={docType}
+            docType={fillMode ? null : docType}
             parseStatus={rhwp.parseStatus}
             builtPreview={rhwp.builtPreview}
-            showEditor={flow.showEditor}
+            showEditor={!fillMode && flow.showEditor}
             editing={flow.editing}
             building={draftApi.exportState.loading}
-            canRegenerate={providersInfo.hasConfigured || providersInfo.hasDemo}
-            canBuild={Boolean(sourceFile && rhwp.parsedFile === sourceFile)}
+            canRegenerate={(providersInfo.hasConfigured || providersInfo.hasDemo) && (!sourceFile || flow.sourceReady)}
+            canBuild={flow.sourceReady}
             onTitleChange={draftApi.updateTitle}
             onSectionChange={draftApi.updateSection}
             onAddSection={draftApi.addSection}
@@ -157,14 +182,14 @@ export default function App() {
             onMoveSection={draftApi.moveSection}
             onRegenerateSection={flow.handleRegenerateSection}
             onBuild={flow.handleBuild}
-            onEditAgain={flow.handleEditAgain}
+            onEditAgain={fillMode ? null : flow.handleEditAgain}
           />
 
           {draftApi.exportState.validation && (
             <ValidationPanel validation={draftApi.exportState.validation} />
           )}
 
-          <HistoryPanel refreshKey={draftApi.exportState.url} />
+          {user && <HistoryPanel key={user.id} refreshKey={draftApi.exportState.url} />}
         </div>
       </main>
 

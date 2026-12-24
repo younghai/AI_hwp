@@ -28,19 +28,20 @@ export function useAuth() {
     }
   }, [])
 
-  const loginWithPopup = useCallback(() => {
+  const loginWithPopup = useCallback(({ keepWorkspace = false } = {}) => {
     const popup = window.open(
       '/auth/google',
       'google-oauth',
       'width=600,height=700,left=200,top=100'
     )
     if (!popup || popup.closed || typeof popup.closed === 'undefined') {
+      if (keepWorkspace) return false
       window.location.href = '/auth/google'
-      return
+      return false
     }
     let handled = false
     const handler = (event) => {
-      if (event.origin !== window.location.origin) return
+      if (event.origin !== window.location.origin || event.source !== popup) return
       if (event.data?.type === 'google-auth-result') {
         window.removeEventListener('message', handler)
         clearInterval(checkClosed)
@@ -56,10 +57,14 @@ export function useAuth() {
         if (!handled) refresh()
       }
     }, 500)
+    return true
   }, [refresh])
 
   useEffect(() => {
     refresh()
+    // OAuth can disconnect the popup opener. Refresh when the user returns to the editor.
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
   }, [refresh])
 
   return { user, loading, logout, loginWithPopup }

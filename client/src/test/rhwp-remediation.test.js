@@ -26,11 +26,68 @@ vi.mock('../lib/extractText.js', () => ({
 }))
 
 import { useRhwp } from '../hooks/useRhwp.js'
+import { useDocumentFlow } from '../hooks/useDocumentFlow.js'
+import { useDraft } from '../hooks/useDraft.js'
 
 describe('useRhwp extraction work', () => {
   beforeEach(() => {
     renderPageSvg.mockClear()
     fetchServerExtract.mockReset()
+  })
+
+  it.each([
+    { kind: 'Markdown', markdown: { ok: true, markdown: '| 첫 페이지 | 뒤쪽 표 |' }, sourceText: '| 첫 페이지 | 뒤쪽 표 |' },
+    { kind: 'local fallback', markdown: null, sourceText: Array.from({ length: 50 }, (_, page) => `page-${page}`).join('\n') }
+  ])('waits for $kind before submitting the draft request', async ({ markdown, sourceText }) => {
+    let resolveExtraction
+    fetchServerExtract.mockImplementation(() => new Promise((resolve) => { resolveExtraction = resolve }))
+    const draft = { title: '테스트', sections: [{ heading: '개요', body: '본문.' }] }
+    const fetchMock = vi.fn(async () => new Response(`event: result\ndata: ${JSON.stringify({ draft })}\n\n`))
+    vi.stubGlobal('fetch', fetchMock)
+    const file = { name: 'source.hwpx', arrayBuffer: async () => new Uint8Array([1]).buffer }
+    const { result } = renderHook(() => {
+      const rhwp = useRhwp()
+      const draftApi = useDraft({ setParseStatus: rhwp.setParseStatus })
+      const flow = useDocumentFlow({
+        rhwp, draftApi,
+        toast: { info: vi.fn(), error: vi.fn() },
+        providersInfo: { hasConfigured: true, effectiveProvider: 'mock' },
+        previewPanelRef: { current: null },
+        form: { sourceFile: file, docType: 'report', setTargetTitle: vi.fn() }
+      })
+      return { rhwp, flow }
+    })
+
+    let firstPageRendered
+    const firstPage = new Promise((resolve) => { firstPageRendered = resolve })
+    renderPageSvg.mockImplementationOnce((page) => {
+      firstPageRendered()
+      return `<svg><text>page-${page}</text></svg>`
+    })
+    let parsing
+    try {
+      await act(async () => {
+        parsing = result.current.rhwp.parseFile(file, { serverExtract: true })
+        await firstPage
+      })
+      expect(result.current.rhwp.sourceInsight.previewSvg).toContain('page-0')
+      await act(async () => { await result.current.flow.handleGenerate() })
+      expect(fetchMock).not.toHaveBeenCalled()
+
+      await act(async () => { resolveExtraction(markdown); await parsing })
+      await act(async () => { await result.current.flow.handleGenerate() })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      const [url, request] = fetchMock.mock.calls[0]
+      expect(url).toBe('/api/generate-draft/stream')
+      expect(JSON.parse(request.body)).toMatchObject({ fileName: 'source.hwpx', sourceText })
+    } finally {
+      await act(async () => {
+        result.current.rhwp.cancelParsing()
+        resolveExtraction?.(null)
+        await parsing
+      })
+      vi.unstubAllGlobals()
+    }
   })
 
   it('stops local page extraction when the server extraction succeeds', async () => {
@@ -103,12 +160,15 @@ describe('useRhwp extraction work', () => {
     const second = { name: 'second.hwpx', arrayBuffer: vi.fn(async () => new Uint8Array([2]).buffer) }
     const { result } = renderHook(() => useRhwp())
 
-    await act(async () => { await result.current.parseFile(first, { serverExtract: true }) })
+    let firstParse
+    act(() => { firstParse = result.current.parseFile(first, { serverExtract: true }) })
     await waitFor(() => expect(extractionSignal).toBeTruthy())
     await act(async () => { await result.current.parseFile(second, { serverExtract: false }) })
+    await expect(firstParse).resolves.toBeNull()
 
     expect(extractionSignal.aborted).toBe(true)
     expect(result.current.sourceInsight.fileName).toBe('second.hwpx')
+    expect(result.current.parsedFile).toBe(second)
     act(() => result.current.cancelParsing())
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
   })

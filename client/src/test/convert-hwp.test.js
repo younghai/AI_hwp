@@ -90,7 +90,7 @@ describe('HWP conversion flow (HC-3)', () => {
       usingDemo: false,
       effectiveProvider: 'mock',
       effectiveModel: 'mock',
-      hwpConvertAvailable: true,
+      markdownExtractAvailable: true,
       openSettings: vi.fn()
     }
 

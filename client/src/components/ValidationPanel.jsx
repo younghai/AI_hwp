@@ -14,6 +14,24 @@ function severityIcon(sev) {
   return 'ⓘ'
 }
 
+function ViolationList({ items, technical = false }) {
+  return (
+    <ul className="validation-violations">
+      {items.map((violation, index) => (
+        <li key={`${violation.code}-${index}`} className={`validation-violation is-${violation.severity}`}>
+          <span className="vv-icon" aria-hidden="true">{severityIcon(violation.severity)}</span>
+          <div className="vv-body">
+            {technical && <code className="vv-code">{violation.code}</code>}
+            <p className="vv-message">{violation.message || <em className="vv-empty-message">(메시지 없음)</em>}</p>
+            {violation.location && <small className="vv-location">{violation.location}</small>}
+            {technical && violation.source && <small className="vv-source">출처: {violation.source}</small>}
+          </div>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 export function ValidationPanel({ validation }) {
   const [expanded, setExpanded] = useState(new Set())
 
@@ -21,7 +39,7 @@ export function ValidationPanel({ validation }) {
     if (!validation?.violations) return {}
     const out = {}
     for (const v of validation.violations) {
-      const axis = AXIS_META[v.axis] ? v.axis : 'other'
+      const axis = v.axis === 'content' || AXIS_META[v.axis] ? v.axis : 'other'
       if (!out[axis]) out[axis] = []
       out[axis].push(v)
     }
@@ -30,6 +48,8 @@ export function ValidationPanel({ validation }) {
 
   if (!validation) return null
 
+  const { content = [], ...technical } = grouped
+  const technicalGroups = Object.entries(technical)
   const total = validation.errorCount + validation.warningCount
   const overallStatus = !validation.ok
     ? 'error'
@@ -41,9 +61,11 @@ export function ValidationPanel({ validation }) {
   // without reading V-codes (review PO-09/2-9).
   const plainSummary = overallStatus === 'error'
     ? `한컴 오피스에서 열 때 문제가 될 수 있는 항목 ${validation.errorCount}건이 있습니다. 아래 상세를 확인해 주세요.`
-    : overallStatus === 'warning'
-      ? `구조 검증에서 오류는 없고 경고 ${validation.warningCount}건이 있습니다. 상세 내용을 확인하고 한컴 오피스에서 최종 문서를 열어 검토해 주세요.`
-      : '설치된 검증기의 검사를 통과했습니다. 한컴 오피스에서 최종 문서를 열어 검토해 주세요.'
+    : content.length > 0
+      ? '다운로드 전에 아래 항목을 확인해 주세요. 수정한 내용은 HWPX를 다시 생성하면 반영됩니다.'
+      : overallStatus === 'warning'
+        ? '형식 검증 경고가 있습니다. 기술 상세와 한컴 오피스에서 최종 문서를 확인해 주세요.'
+        : '설치된 검증기의 검사를 통과했습니다. 한컴 오피스에서 최종 문서를 열어 검토해 주세요.'
 
   function toggle(axis) {
     setExpanded((curr) => {
@@ -74,14 +96,24 @@ export function ValidationPanel({ validation }) {
       </header>
 
       <p className="validation-plain">{plainSummary}</p>
+      {validation.budgetChecks && (
+        <p className="validation-plain">예산표 검산 · 일치 {validation.budgetChecks.matched || 0}개 · 불일치 {validation.budgetChecks.mismatch || 0}개 · 수동 확인 {validation.budgetChecks.manual || 0}개</p>
+      )}
 
-      {total === 0 ? (
+      {total === 0 && (
         <p className="validation-empty">실행된 검사에서 오류와 경고가 발견되지 않았습니다.</p>
-      ) : (
+      )}
+      {content.length > 0 && (
+        <div className="validation-content" aria-live="polite">
+          <strong>문서 내용 확인 {content.length}건</strong>
+          <ViolationList items={content} />
+        </div>
+      )}
+      {technicalGroups.length > 0 && (
         <>
         <p className="validation-detail-label">기술 상세 (선택)</p>
         <ul className="validation-axis-list">
-          {Object.entries(grouped).map(([axis, items]) => {
+          {technicalGroups.map(([axis, items]) => {
             const meta = AXIS_META[axis]
             const isOpen = expanded.has(axis)
             const errCount = items.filter((i) => i.severity === 'error').length
@@ -105,21 +137,7 @@ export function ValidationPanel({ validation }) {
                   </span>
                   <span className="validation-axis-chevron">{isOpen ? '▾' : '▸'}</span>
                 </button>
-                {isOpen && (
-                  <ul className="validation-violations">
-                    {items.map((v, idx) => (
-                      <li key={`${v.code}-${idx}`} className={`validation-violation is-${v.severity}`}>
-                        <span className="vv-icon" aria-hidden="true">{severityIcon(v.severity)}</span>
-                        <div className="vv-body">
-                          <code className="vv-code">{v.code}</code>
-                          <p className="vv-message">{v.message || <em className="vv-empty-message">(메시지 없음)</em>}</p>
-                          {v.location && <small className="vv-location">{v.location}</small>}
-                          {v.source && <small className="vv-source">출처: {v.source}</small>}
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                {isOpen && <ViolationList items={items} technical />}
               </li>
             )
           })}

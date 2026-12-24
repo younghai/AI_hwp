@@ -1,4 +1,25 @@
 import { renderDiagramSvg } from '../lib/diagrams.js'
+import { diagramTableRows, isEditableDiagram } from '../../../shared/diagramTables.js'
+
+function DraftDiagram({ diagram }) {
+  if (isEditableDiagram(diagram.type)) {
+    const [header, ...rows] = diagramTableRows(diagram)
+    if (!header) return null
+    return (
+      <div className="diagram-preview">
+        <table className="draft-diagram-table">
+          {diagram.title && <caption>{diagram.title}</caption>}
+          <thead><tr>{header.map((text, index) => <th key={index} scope="col">{text}</th>)}</tr></thead>
+          <tbody>{rows.map((row, index) => (
+            <tr key={index}>{row.map((text, column) => <td key={column}>{text}</td>)}</tr>
+          ))}</tbody>
+        </table>
+      </div>
+    )
+  }
+  const svg = renderDiagramSvg(diagram)
+  return svg ? <div className="diagram-preview" dangerouslySetInnerHTML={{ __html: svg }} /> : null
+}
 
 // Editable review surface for the AI draft (review PO-01). Every edit flows
 // straight into the draft state, so the built HWPX reflects exactly what the
@@ -58,10 +79,9 @@ export function EditableDraft({
           // id 우선 매칭(heading 폴백) — python 의 배치 규칙(afterSectionId exact,
           // legacy substring 폴백)과 대칭이어야 heading 리네임 후에도
           // 미리보기 == 다운로드가 유지된다 (SPEC-P1b).
-          const diagramSpec = (draft.diagrams || []).find((d) =>
+          const diagrams = (draft.diagrams || []).filter((d) =>
             d.afterSectionId ? d.afterSectionId === section.id : d.afterSection === section.heading
           )
-          const diagramSvg = diagramSpec ? renderDiagramSvg(diagramSpec) : null
           return (
             <li key={section.id || index} className="editable-section">
               <div className="editable-section-toolbar">
@@ -105,9 +125,7 @@ export function EditableDraft({
                 rows={Math.max(3, Math.ceil((section.body || '').length / 45))}
                 aria-label={`섹션 ${index + 1} 본문`}
               />
-              {diagramSvg && (
-                <div className="diagram-preview" dangerouslySetInnerHTML={{ __html: diagramSvg }} />
-              )}
+              {diagrams.map((diagram, index) => <DraftDiagram key={index} diagram={diagram} />)}
               <button type="button" className="editable-add-between" onClick={() => onAddSection(index)}>
                 + 여기에 섹션 추가
               </button>

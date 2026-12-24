@@ -1,6 +1,7 @@
 import { renderDiagramSvg } from './diagrams.js'
 import { svgToPngBlob } from './rasterize.js'
 import { MAX_DIAGRAMS } from '../../../shared/limits.js'
+import { isEditableDiagram } from '../../../shared/diagramTables.js'
 
 const RASTER_WORKERS = 3
 
@@ -8,12 +9,19 @@ function throwIfAborted(signal) {
   if (signal?.aborted) throw new DOMException('The operation was aborted', 'AbortError')
 }
 
-export async function buildExportFormData({ draft, sourceFile, sourceInsight, docType, docFields, signal }) {
+export async function buildExportFormData({ draft, sourceFile, sourceInsight, docType, docFields, formPatch, signal }) {
+  throwIfAborted(signal)
+  if (formPatch) {
+    const data = new FormData()
+    data.append('sourceMode', 'form-fill')
+    data.append('sourceFile', sourceFile)
+    data.append('formPatch', JSON.stringify(formPatch))
+    return data
+  }
   const diagrams = draft.diagrams || []
   if (diagrams.length > MAX_DIAGRAMS) {
     throw new Error(`다이어그램은 최대 ${MAX_DIAGRAMS}개까지 생성할 수 있습니다.`)
   }
-  throwIfAborted(signal)
   const formData = new FormData()
   formData.append('title', draft.title)
   formData.append('sections', JSON.stringify(draft.sections))
@@ -26,29 +34,29 @@ export async function buildExportFormData({ draft, sourceFile, sourceInsight, do
   // (e.g. 회의록 일시/참석자). Only when non-empty — otherwise a plain no-op.
   if (docFields && Object.keys(docFields).length) formData.append('docFields', JSON.stringify(docFields))
 
-  // B1: rasterize each diagram to a PNG so the server embeds the exact
-  // preview pixels (no cairosvg needed). A failure just omits that PNG —
-  // the server then falls back to its own render.
+  const imageDiagrams = diagrams.map((diagram, index) => ({ diagram, index }))
+    .filter(({ diagram }) => !isEditableDiagram(diagram.type))
+  // Preserve original indices so flows still match when tables are interleaved.
+  // When local rasterization fails the server can render its own PNG.
   let cursor = 0
   const rasterized = new Array(diagrams.length)
   async function rasterWorker() {
-    while (cursor < diagrams.length) {
+    while (cursor < imageDiagrams.length) {
       throwIfAborted(signal)
-      const k = cursor
-      cursor += 1
+      const { diagram, index } = imageDiagrams[cursor++]
       try {
-        const svg = renderDiagramSvg(diagrams[k])
+        const svg = renderDiagramSvg(diagram)
         if (!svg) continue
         const blob = await svgToPngBlob(svg, undefined, undefined, signal)
         throwIfAborted(signal)
-        rasterized[k] = blob
+        rasterized[index] = blob
       } catch (err) {
         if (err.name === 'AbortError') throw err
-        console.warn(`diagram ${k} 래스터화 실패 — 서버 렌더링으로 대체`, err)
+        console.warn(`diagram ${index} 래스터화 실패 — 서버 렌더링으로 대체`, err)
       }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(RASTER_WORKERS, diagrams.length) }, rasterWorker))
+  await Promise.all(Array.from({ length: Math.min(RASTER_WORKERS, imageDiagrams.length) }, rasterWorker))
   rasterized.forEach((blob, k) => {
     if (blob) formData.append('diagramImages', blob, `diagram-${k}.png`)
   })

@@ -20,7 +20,7 @@ export const PreviewPanel = forwardRef(function PreviewPanel({
   ] : hasBuilt ? [
     { label: '결과 파일', value: builtPreview.fileName || '—' },
     { label: '페이지 수', value: builtPreview.pageCount || builtPreview.svgs.length },
-    { label: '문서 유형', value: docTypeLabel },
+    { label: '문서 유형', value: docTypeLabel || '업로드한 양식' },
     { label: '현재 상태', value: '다운로드 준비 완료' }
   ] : [
     { label: '원본 파일', value: sourceInsight.fileName || '—' },
@@ -57,9 +57,9 @@ export const PreviewPanel = forwardRef(function PreviewPanel({
           {hasBuilt && !showEditor && (
             <div className="preview-head-actions">
               <span className="build-success-badge">✓ 생성 완료</span>
-              <button type="button" className="preview-edit-again" onClick={onEditAgain}>
+              {onEditAgain && <button type="button" className="preview-edit-again" onClick={onEditAgain}>
                 ← 초안 수정
-              </button>
+              </button>}
             </div>
           )}
         </div>

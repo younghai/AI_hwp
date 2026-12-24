@@ -26,6 +26,7 @@ function controlProps(overrides = {}) {
     activeModels: [],
     aiModel: '',
     setAiModel: vi.fn(),
+    canGenerate: true,
     onGenerate: vi.fn(),
     onDownload: vi.fn(),
     onDownloadPdf: vi.fn(),
@@ -81,7 +82,7 @@ function flowFixture() {
     usingDemo: false,
     effectiveProvider: 'openai',
     effectiveModel: 'gpt-4o',
-    hwpConvertAvailable: false,
+    markdownExtractAvailable: false,
     openSettings: vi.fn()
   }
   return { draftApi, rhwp, toast, form, providersInfo, resolveGenerate: () => resolveGenerate }
@@ -116,10 +117,22 @@ describe('review follow-up regressions', () => {
     const onExportInputsChange = vi.fn()
     render(<ControlPanel {...controlProps({ onExportInputsChange })} />)
 
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'report' } })
+    fireEvent.change(screen.getByRole('combobox', { name: /문서 유형/ }), { target: { value: 'report' } })
     fireEvent.change(screen.getByPlaceholderText('예: 2026-07-03 14:00'), { target: { value: '2026-09-19 13:00' } })
 
     expect(onExportInputsChange).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps draft generation disabled while source extraction is pending', () => {
+    const props = controlProps({ canGenerate: false })
+    const { rerender } = render(<ControlPanel {...props} />)
+    const generate = screen.getByRole('button', { name: '초안 재생성' })
+    expect(generate).toBeDisabled()
+    fireEvent.click(generate)
+    expect(props.onGenerate).not.toHaveBeenCalled()
+
+    rerender(<ControlPanel {...props} canGenerate />)
+    expect(generate).toBeEnabled()
   })
 
   it('disables recovered-draft build until the original document is parsed again', () => {
@@ -281,6 +294,8 @@ describe('review follow-up regressions', () => {
     await act(async () => { await firstSelection })
 
     expect(fixture.form.setTargetTitle).toHaveBeenCalledTimes(1)
-    expect(fixture.form.setTargetTitle).toHaveBeenCalledWith('second')
+    const [updateTitle] = fixture.form.setTargetTitle.mock.calls[0]
+    expect(updateTitle('')).toBe('second')
+    expect(updateTitle('수정한 제목')).toBe('수정한 제목')
   })
 })

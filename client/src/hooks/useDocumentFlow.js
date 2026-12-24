@@ -26,8 +26,10 @@ export function useDocumentFlow({ rhwp, draftApi, toast, providersInfo, previewP
   const hwpControllerRef = useRef(null)
   const outputToastIdsRef = useRef([])
   const dismissToast = toast.dismiss
+  const sourceReady = Boolean(form.sourceFile && rhwp.parsedFile === form.sourceFile)
 
   const invalidateOutput = useCallback(() => {
+    setStage((current) => current === 'done' ? 'idle' : current)
     outputToastIdsRef.current.forEach((id) => dismissToast(id))
     outputToastIdsRef.current = []
     pdfControllerRef.current?.abort()
@@ -69,7 +71,9 @@ export function useDocumentFlow({ rhwp, draftApi, toast, providersInfo, previewP
     draftApi.cancelAll()
     rhwp.cancelParsing?.()
     setStage('idle')
-    rhwp.setParseStatus('작업을 취소했습니다.')
+    rhwp.setParseStatus(stage === 'analyzing'
+      ? '문서 분석을 취소했습니다. 다시 분석하려면 원본 파일을 선택해 주세요.'
+      : '작업을 취소했습니다.')
   }
 
   async function handleFileSelect(file) {
@@ -77,9 +81,9 @@ export function useDocumentFlow({ rhwp, draftApi, toast, providersInfo, previewP
     const selectionJob = generationJobRef.current
     const preserveRecoveredDraft = Boolean(!form.sourceFile && draftApi.draft)
     rhwp.cancelParsing?.()
-    setStage('idle')
     setEditing(false)
     if (!file) {
+      setStage('idle')
       form.setSourceFile(null)
       draftApi.cancelAll()
       draftApi.setDraft(null)
@@ -92,11 +96,13 @@ export function useDocumentFlow({ rhwp, draftApi, toast, providersInfo, previewP
     draftApi.cancelAll()
     if (!preserveRecoveredDraft) draftApi.setDraft(null)
     rhwp.clearBuiltPreview()
+    setStage('analyzing')
     // HC-2: 변환기 가용 시 서버 MD 추출로 표 구조 보존 원문을 채택 (실패=flat 폴백)
-    await rhwp.parseFile(file, { serverExtract: Boolean(providersInfo.hwpConvertAvailable) })
+    await rhwp.parseFile(file, { serverExtract: Boolean(providersInfo.markdownExtractAvailable) })
     if (generationJobRef.current !== selectionJob) return
+    setStage('idle')
     if (!form.targetTitle) {
-      form.setTargetTitle(file.name.replace(/\.(hwp|hwpx)$/i, ''))
+      form.setTargetTitle((title) => title || file.name.replace(/\.(hwp|hwpx)$/i, ''))
     }
   }
 
@@ -108,8 +114,7 @@ export function useDocumentFlow({ rhwp, draftApi, toast, providersInfo, previewP
   }
 
   async function handleGenerate() {
-    if (!form.sourceFile || rhwp.parsedFile !== form.sourceFile) {
-      rhwp.setParseStatus('초안을 생성하려면 원본 문서를 다시 업로드하고 분석이 끝날 때까지 기다려 주세요.')
+    if (!sourceReady) {
       toast.error('원본 문서 분석이 완료되지 않았습니다.')
       return
     }
@@ -120,7 +125,9 @@ export function useDocumentFlow({ rhwp, draftApi, toast, providersInfo, previewP
       return
     }
     if (providersInfo.usingDemo) {
-      toast.info('데모 모드로 예시 초안을 생성합니다. 실제 AI 응답이 아니며, API 키를 연결하면 실제 생성이 가능합니다.')
+      toast.info(providersInfo.guestDemo
+        ? '체험용 초안을 생성합니다. 실제 AI 생성은 로그인 후 사용할 수 있습니다.'
+        : '데모 모드로 예시 초안을 생성합니다. API 키를 연결하면 실제 AI로 생성할 수 있습니다.')
     }
     rhwp.clearBuiltPreview()
     generationJobRef.current += 1
@@ -155,8 +162,10 @@ export function useDocumentFlow({ rhwp, draftApi, toast, providersInfo, previewP
   }
 
   async function handleBuild() {
-    if (!draftApi.draft) return
-    if (!form.sourceFile || rhwp.parsedFile !== form.sourceFile) {
+    const formPatch = form.fillMode ? form.formPatch : undefined
+    if (form.fillMode ? !formPatch : !draftApi.draft) return
+    const jobId = ++generationJobRef.current
+    if (!sourceReady) {
       setEditing(true)
       setStage('idle')
       rhwp.setParseStatus('HWPX를 생성하려면 원본 문서를 다시 업로드하고 분석이 끝날 때까지 기다려 주세요.')
@@ -164,14 +173,15 @@ export function useDocumentFlow({ rhwp, draftApi, toast, providersInfo, previewP
     }
     setEditing(false)
     setStage('building')
-    rhwp.setParseStatus('초안 내용을 바탕으로 HWPX 파일을 생성하는 중입니다...')
+    rhwp.setParseStatus(formPatch ? '선택한 칸에 입력하고 있습니다…' : '초안 내용을 바탕으로 HWPX 파일을 생성하는 중입니다...')
     const built = await draftApi.buildHwpx({
       draftOverride: draftApi.draft,
       sourceFile: form.sourceFile,
       sourceInsight: rhwp.sourceInsight,
       docType: form.docType,
-      docFields: form.docFields
+      docFields: form.docFields, formPatch
     })
+    if (generationJobRef.current !== jobId) return
     if (built?.stale) {
       setEditing(true)
       setStage('idle')
@@ -187,7 +197,8 @@ export function useDocumentFlow({ rhwp, draftApi, toast, providersInfo, previewP
     if (built?.url) {
       setStage('rendering')
       rhwp.setParseStatus('HWPX를 렌더링해 미리보기에 반영합니다...')
-      const rendered = await rhwp.renderBuiltHwpx(built.url, built.fileName)
+      const rendered = await rhwp.renderBuiltHwpx(built.previewUrl || built.url, built.fileName)
+      if (generationJobRef.current !== jobId) return
       if (!draftApi.isBuildCurrent(built)) {
         setEditing(true)
         setStage('idle')
@@ -207,7 +218,16 @@ export function useDocumentFlow({ rhwp, draftApi, toast, providersInfo, previewP
     scrollToPreview(previewPanelRef)
   }
 
+  function resetWorkMode() {
+    generationJobRef.current += 1
+    draftApi.cancelAll()
+    setStage('idle')
+    setEditing(false)
+    rhwp.setParseStatus('')
+  }
+
   function handleRegenerateSection(index) {
+    if (form.sourceFile && !sourceReady) return
     return draftApi.regenerateSection(index, draftContext())
   }
 
@@ -270,12 +290,13 @@ export function useDocumentFlow({ rhwp, draftApi, toast, providersInfo, previewP
 
   return {
     stage,
+    sourceReady,
     editing,
     pdfBusy,
     hwpBusy,
     showEmptyState: !form.sourceFile && !draftApi.draft && !rhwp.builtPreview.svgs.length,
     showEditor: Boolean(draftApi.draft) && (editing || !rhwp.builtPreview.svgs.length),
-    handleCancel,
+    handleCancel, resetWorkMode,
     handleFileSelect,
     handleTrySample,
     handleGenerate,

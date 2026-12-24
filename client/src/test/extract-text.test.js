@@ -30,7 +30,7 @@ describe('pickSourceText (HC-2)', () => {
 })
 
 describe('fetchServerExtract (HC-2)', () => {
-  afterEach(() => { vi.unstubAllGlobals() })
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
   it('returns parsed json on success', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
@@ -64,6 +64,19 @@ describe('fetchServerExtract (HC-2)', () => {
     controller.abort()
 
     await expect(request).rejects.toMatchObject({ name: 'AbortError' })
-    expect(fetch).toHaveBeenCalledWith('/api/extract', expect.objectContaining({ signal: controller.signal }))
+    expect(fetch.mock.calls[0][1].signal.aborted).toBe(true)
+  })
+
+  it('cancels a stalled request and allows local extraction to be used', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', vi.fn((_url, { signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    })))
+    const request = fetchServerExtract(new File(['source'], 'a.hwpx'))
+
+    await vi.runAllTimersAsync()
+
+    await expect(request).resolves.toBeNull()
+    expect(fetch.mock.calls[0][1].signal.aborted).toBe(true)
   })
 })

@@ -5,6 +5,7 @@
 // 원문 컨텍스트의 단일 예산 (PO-02). useRhwp 의 flat 추출과 서버 MD 채택이
 // 같은 상한을 공유한다 — 프롬프트 쪽에는 별도 상한이 없으므로 이것이 정본.
 export const MAX_SOURCE_TEXT_CHARS = 12000
+const SERVER_EXTRACT_TIMEOUT_MS = 10000
 
 // 서버 MD 결과가 쓸 만하면 예산 내로 잘라 채택, 아니면 flat 유지.
 export function pickSourceText(flatText, mdResult) {
@@ -13,16 +14,24 @@ export function pickSourceText(flatText, mdResult) {
   return { text: markdown.slice(0, MAX_SOURCE_TEXT_CHARS), engine: 'hwpconverter' }
 }
 
-// POST /api/extract — 네트워크/파싱 실패는 null (호출측은 flat 폴백). 절대 throw 금지.
+// 추출이 지연되거나 실패하면 브라우저에서 추출한 원문을 사용한다.
 export async function fetchServerExtract(file, { signal } = {}) {
+  const controller = new AbortController()
+  const cancel = () => controller.abort(signal.reason)
+  if (signal?.aborted) cancel()
+  signal?.addEventListener('abort', cancel, { once: true })
+  const timeout = setTimeout(() => controller.abort(), SERVER_EXTRACT_TIMEOUT_MS)
   try {
     const body = new FormData()
     body.append('file', file, file.name)
-    const res = await fetch('/api/extract', { method: 'POST', body, credentials: 'include', signal })
+    const res = await fetch('/api/extract', { method: 'POST', body, credentials: 'include', signal: controller.signal })
     if (!res.ok) return null
     return await res.json()
   } catch (error) {
-    if (error.name === 'AbortError') throw error
+    if (signal?.aborted) throw error
     return null
+  } finally {
+    clearTimeout(timeout)
+    signal?.removeEventListener('abort', cancel)
   }
 }
