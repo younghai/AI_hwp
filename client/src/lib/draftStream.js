@@ -3,7 +3,10 @@ export function phaseLabel(p) {
   switch (p?.phase) {
     case 'prompt': return `AI 프롬프트를 구성했습니다. 응답을 기다리는 중…${secs}`
     case 'calling': return p.attempt > 1
-      ? `AI 응답이 지연되어 재시도 중입니다 (${p.attempt}차)…${secs}`
+      ? `AI 응답 형식이 맞지 않아 다시 요청합니다 (${p.attempt}차)…${secs}`
+      : `${p.provider || 'AI'}가 초안을 작성하는 중입니다…${secs}`
+    case 'writing': return p.sections > 0
+      ? `${p.provider || 'AI'}가 ${p.sections}번째 섹션을 작성하는 중입니다…${secs}`
       : `${p.provider || 'AI'}가 초안을 작성하는 중입니다…${secs}`
     case 'parsing': return `AI 응답을 검증하는 중…${secs}`
     default: return `생성 중…${secs}`
@@ -47,7 +50,10 @@ export async function streamGenerateDraft(body, signal, onPhase) {
       try { data = JSON.parse(dataLine) } catch { continue }
       if (ev === 'progress') onPhase?.(data)
       else if (ev === 'result') result = data
-      else if (ev === 'error') genError = new Error(data.error || '초안 생성에 실패했습니다.')
+      else if (ev === 'error') {
+        genError = new Error(data.error || '초안 생성에 실패했습니다.')
+        genError.code = data.code
+      }
     }
   }
   if (genError) throw genError

@@ -1,4 +1,12 @@
 import { tryExtractJson, validateDraftPayload, ValidationError } from '../../shared/validate.js'
+import { DRAFT_JSON_SCHEMA } from '../../shared/schema.js'
+import {
+  MAX_GOAL_CHARS,
+  MAX_NOTES_CHARS,
+  MAX_OTHER_HEADINGS,
+  MAX_SHORT_FIELD_CHARS,
+  MAX_SOURCE_TEXT_CHARS
+} from '../../shared/limits.js'
 import { buildToc, deriveTitle, labelForDocType, getDocTypeMeta } from '../../shared/docTypes.js'
 import { AI_PROVIDERS, resolveModel } from '../lib/providers-config.js'
 import { createHttpError } from '../lib/errors.js'
@@ -6,7 +14,7 @@ import { callAnthropic, callOpenAICompatible } from './ai.js'
 import { mockDraftJson, mockSectionBody } from './mockAi.js'
 import { getValidAccessToken } from '../lib/oauthTokens.js'
 import { record } from '../lib/metrics.js'
-import { buildDocFieldLines, buildPrompt } from './promptBuilder.js'
+import { buildDocFieldLines, buildPrompt, buildSectionPrompt, SECTION_SYSTEM_PROMPT } from './promptBuilder.js'
 import { estimateUsage } from '../lib/usage.js'
 
 // Prefer a valid OAuth access token (refreshed if needed) for OAuth-connected
@@ -18,9 +26,9 @@ async function resolveApiKey(provider, providerKey, userKey = 'local', signal) {
   return oauthToken || process.env[provider.envKey] || ''
 }
 
-function callProviderOnce({ providerKey, provider, apiKey, model }, prompt, { systemPrompt, jsonMode, signal } = {}) {
+function callProviderOnce({ providerKey, provider, apiKey, model }, prompt, { systemPrompt, jsonMode, schema, onText, signal } = {}) {
   return providerKey === 'anthropic'
-    ? callAnthropic(provider, apiKey, prompt, { systemPrompt, model, signal })
+    ? callAnthropic(provider, apiKey, prompt, { systemPrompt, model, schema, onText, signal })
     : callOpenAICompatible(provider, apiKey, prompt, { systemPrompt, model, jsonMode, signal })
 }
 
@@ -32,31 +40,59 @@ function throwIfAborted(signal) {
   throw error
 }
 
-// 요청 입력 강제변환의 단일 지점 (SPEC-P3-e). 세 생성 함수가 각자 흩뿌리던
-// String(input.x || …).trim() 묶음의 단일 출처 — 필드를 추가하면 여기 한 곳만
-// 고친다. 시맨틱은 기존과 동일: falsy 일 때만 fallback, 이후 trim.
+function inputTooLarge(message) {
+  const error = createHttpError(message, 413)
+  error.code = 'INPUT_TOO_LARGE'
+  return error
+}
+
+// 요청 입력 강제변환과 길이 검사의 단일 지점 (SPEC-P3-e). 세 생성 함수가 각자
+// 흩뿌리던 String(input.x || …).trim() 묶음의 단일 출처 — 필드를 추가하면 여기 한
+// 곳만 고친다. falsy 일 때만 fallback, 이후 trim. 상한을 넘는 입력은 조용히 자르지
+// 않고 거절한다: 프롬프트로 가는 분량(=비용)을 서버가 최종적으로 통제한다.
 function normalizeDraftInput(input) {
-  const s = (value, fallback = '') => String(value || fallback).trim()
+  const s = (value, fallback, label, limit) => {
+    const text = String(value || fallback).trim()
+    if (text.length > limit) throw inputTooLarge(`${label} 입력이 너무 깁니다. ${limit.toLocaleString('ko-KR')}자 이하로 줄여 주세요.`)
+    return text
+  }
+  const short = (value, fallback, label) => s(value, fallback, label, MAX_SHORT_FIELD_CHARS)
+  const rawHeadings = Array.isArray(input.otherHeadings) ? input.otherHeadings.filter(Boolean) : []
+  if (rawHeadings.length > MAX_OTHER_HEADINGS) throw inputTooLarge(`섹션은 ${MAX_OTHER_HEADINGS}개까지 사용할 수 있습니다.`)
+  const rawFields = (input.docFields && typeof input.docFields === 'object' && !Array.isArray(input.docFields))
+    ? input.docFields
+    : {}
+  const docFields = Object.fromEntries(
+    Object.entries(rawFields).map(([key, value]) => [key, short(value, '', '문서 정보 항목')])
+  )
   return {
-    sourceText: s(input.sourceText),
-    docType: s(input.docType, 'report'),
-    companyName: s(input.companyName, '회사명'),
-    goal: s(input.goal),
-    notes: s(input.notes),
-    fileName: s(input.fileName, 'uploaded-document'),
-    targetTitle: s(input.targetTitle),
-    heading: s(input.heading),
-    title: s(input.title, '문서'),
-    providerKey: s(input.aiProvider, 'anthropic'),
-    otherHeadings: Array.isArray(input.otherHeadings) ? input.otherHeadings.filter(Boolean) : []
+    sourceText: s(input.sourceText, '', '원문 텍스트', MAX_SOURCE_TEXT_CHARS),
+    docType: short(input.docType, 'report', '문서 유형'),
+    companyName: short(input.companyName, '회사명', '회사명'),
+    goal: s(input.goal, '', '작성 목표', MAX_GOAL_CHARS),
+    notes: s(input.notes, '', '추가 참고', MAX_NOTES_CHARS),
+    fileName: short(input.fileName, 'uploaded-document', '파일 이름'),
+    targetTitle: short(input.targetTitle, '', '문서 제목'),
+    heading: short(input.heading, '', '섹션 제목'),
+    title: short(input.title, '문서', '문서 제목'),
+    providerKey: short(input.aiProvider, 'anthropic', 'AI 제공자'),
+    otherHeadings: rawHeadings.map((heading) => short(heading, '', '섹션 제목')),
+    docFields
   }
 }
+
+// 스트리밍 중 받은 부분 JSON 에서 지금까지 시작된 섹션 수를 센다 (진행 표시용).
+function countStartedSections(partialText) {
+  return (partialText.match(/"heading"\s*:/g) || []).length
+}
+
+const WRITING_PROGRESS_INTERVAL_MS = 400
 
 export async function buildDraftWithAI(input, { onProgress, userKey = 'local', signal } = {}) {
   // Optional progress sink for the streaming route (review B2). No-op for the
   // plain JSON endpoint. Kept best-effort — a throwing sink never breaks generation.
   const emit = (evt) => { try { onProgress?.(evt) } catch { /* ignore */ } }
-  const { sourceText, docType, companyName, goal, notes, fileName, targetTitle, providerKey } = normalizeDraftInput(input)
+  const { sourceText, docType, companyName, goal, notes, fileName, targetTitle, providerKey, docFields } = normalizeDraftInput(input)
 
   const effectiveText = sourceText
     || `제목: ${targetTitle || '문서 초안'}\n목표: ${goal || '일반 문서 작성'}\n메모: ${notes || '없음'}\n회사: ${companyName}`
@@ -80,7 +116,6 @@ export async function buildDraftWithAI(input, { onProgress, userKey = 'local', s
   const templateBodySlots = Number(input.templateBodySlots) || null
 
   const meta = getDocTypeMeta(docType)
-  const docFields = (input.docFields && typeof input.docFields === 'object') ? input.docFields : {}
   const docFieldLines = buildDocFieldLines(meta, docFields)
 
   const prompt = buildPrompt({
@@ -100,7 +135,12 @@ export async function buildDraftWithAI(input, { onProgress, userKey = 'local', s
         usage: null
       })
     }
-    return callProviderOnce(providerCall, prompt, { jsonMode: provider.jsonMode, signal })
+    return callProviderOnce(providerCall, prompt, {
+      jsonMode: provider.jsonMode,
+      schema: provider.structuredOutput ? DRAFT_JSON_SCHEMA : undefined,
+      onText: reportWriting,
+      signal
+    })
   }
 
   const aggregateUsage = { inputTokens: 0, outputTokens: 0 }
@@ -108,6 +148,13 @@ export async function buildDraftWithAI(input, { onProgress, userKey = 'local', s
 
   const startedAt = Date.now()
   let attempts = 0
+  let lastWritingReport = 0
+  const reportWriting = (partialText) => {
+    const now = Date.now()
+    if (now - lastWritingReport < WRITING_PROGRESS_INTERVAL_MS) return
+    lastWritingReport = now
+    emit({ phase: 'writing', attempt: attempts, provider: provider.label, sections: countStartedSections(partialText) })
+  }
   let validated = null
   let lastError = null
   let lastResponseText = ''
@@ -211,25 +258,14 @@ export async function regenerateSectionWithAI(input, { userKey = 'local', signal
     return { body: mockSectionBody({ heading, companyName, docLabel }) }
   }
 
-  const systemPrompt = '당신은 한국어 공식 문서 작성 전문가입니다. 요청한 섹션의 본문 텍스트만 출력하세요.'
-  const prompt = `"${title}" ${docLabel}의 "${heading}" 섹션 본문만 새로 작성하세요.
-${sourceText ? `\n원문 참고:\n---\n${sourceText.slice(0, 4000)}\n---\n` : ''}
-회사명: ${companyName}
-${goal ? `작성 목표: ${goal}` : ''}
-${notes ? `추가 참고: ${notes}` : ''}
-${otherHeadings.length ? `다른 섹션(내용 중복 금지): ${otherHeadings.join(', ')}` : ''}
-
-규칙:
-- "${heading}" 섹션에 해당하는 본문만 ${sourceText ? '원본 항목의 입력 공간에 맞는 분량의' : '3~5개의'} 완결된 문장으로 작성.
-- 제목·머리말·목록기호·JSON 없이 본문 문장만 출력.
-- 다른 섹션과 내용 중복 금지. 마침표로 끝나는 완결 문장만.`
+  const prompt = buildSectionPrompt({ title, docLabel, heading, sourceText, companyName, goal, notes, otherHeadings })
 
   const chosenModel = resolveModel(provider, input.model)
   throwIfAborted(signal)
   const res = await callProviderOnce(
     { providerKey, provider, apiKey, model: chosenModel.id },
     prompt,
-    { systemPrompt, signal }
+    { systemPrompt: SECTION_SYSTEM_PROMPT, signal }
   )
 
   const body = String(res.text || '').trim()

@@ -96,3 +96,37 @@ export function normalizeDiagrams(raw) {
   }
   return diagrams
 }
+
+// AI 초안 응답의 JSON Schema — 구조화 출력을 지원하는 제공자에게 그대로 보낸다.
+// 위 normalizer 와 같은 계약을 서술하며, 응답은 스키마 강제 여부와 무관하게
+// validateDraftPayload 를 다시 거친다. `_diagram` 표식은 normalizeDiagram 이 붙인다.
+// 모든 object 는 additionalProperties:false + 전 필드 required (제공자 제약).
+const TEXT = { type: 'string' }
+
+function strictObject(properties) {
+  return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false }
+}
+
+function diagramSchema(type, item) {
+  return strictObject({
+    type: { type: 'string', enum: [type] },
+    title: TEXT,
+    afterSection: TEXT,
+    data: { type: 'array', items: item }
+  })
+}
+
+export const DRAFT_JSON_SCHEMA = strictObject({
+  summary: TEXT,
+  sections: { type: 'array', items: strictObject({ heading: TEXT, body: TEXT }) },
+  diagrams: {
+    type: 'array',
+    items: {
+      anyOf: [
+        diagramSchema('flowchart', TEXT),
+        diagramSchema('timeline', strictObject({ label: TEXT, date: TEXT })),
+        diagramSchema('comparison', strictObject({ label: TEXT, a: TEXT, b: TEXT, header_a: TEXT, header_b: TEXT }))
+      ]
+    }
+  }
+})

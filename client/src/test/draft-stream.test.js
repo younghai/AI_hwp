@@ -18,7 +18,11 @@ describe('phaseLabel', () => {
     expect(phaseLabel({ phase: 'calling', provider: 'OpenAI', attempt: 1, elapsedMs: 1500 }))
       .toBe('OpenAI가 초안을 작성하는 중입니다… · 2초')
     expect(phaseLabel({ phase: 'calling', attempt: 2, elapsedMs: 1500 }))
-      .toBe('AI 응답이 지연되어 재시도 중입니다 (2차)… · 2초')
+      .toBe('AI 응답 형식이 맞지 않아 다시 요청합니다 (2차)… · 2초')
+    expect(phaseLabel({ phase: 'writing', provider: 'Anthropic Claude', sections: 0, elapsedMs: 1500 }))
+      .toBe('Anthropic Claude가 초안을 작성하는 중입니다… · 2초')
+    expect(phaseLabel({ phase: 'writing', provider: 'Anthropic Claude', sections: 3, elapsedMs: 4200 }))
+      .toBe('Anthropic Claude가 3번째 섹션을 작성하는 중입니다… · 4초')
     expect(phaseLabel({ phase: 'parsing', elapsedMs: 1500 }))
       .toBe('AI 응답을 검증하는 중… · 2초')
     expect(phaseLabel({ phase: 'unknown', elapsedMs: 1500 }))
@@ -29,6 +33,14 @@ describe('phaseLabel', () => {
 describe('streamGenerateDraft', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it('keeps the server error code on the thrown error', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      body: sseStream(['event: error\ndata: {"ok":false,"code":"AI_OUTPUT_TRUNCATED","error":"잘렸습니다."}\n\n'])
+    })))
+    await expect(streamGenerateDraft({}, undefined)).rejects.toMatchObject({ message: '잘렸습니다.', code: 'AI_OUTPUT_TRUNCATED' })
   })
 
   it('parses progress and result SSE events', async () => {

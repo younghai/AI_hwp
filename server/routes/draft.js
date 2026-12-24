@@ -47,7 +47,7 @@ router.post('/api/generate-draft/stream', allowDemoOrRequireSession, async (req,
     })
     send('result', { ok: true, draft })
   } catch (error) {
-    if (!signal.aborted) send('error', { ok: false, error: error.message || '초안 생성에 실패했습니다.' })
+    if (!signal.aborted) send('error', { ok: false, code: error.code || 'INTERNAL_ERROR', error: error.message || '초안 생성에 실패했습니다.' })
   } finally {
     if (!res.writableEnded && !res.destroyed) res.end()
   }

@@ -1,9 +1,10 @@
 import { DOC_TYPES, getDocTypeMeta } from '../lib/helpers.js'
 import { FormCells } from './FormCells.jsx'
 import { Uploader } from './Uploader.jsx'
+import { MAX_GOAL_CHARS, MAX_NOTES_CHARS } from '../../../shared/limits.js'
 
-const GOAL_MAX = 400
-const NOTES_MAX = 300
+const GOAL_MAX = MAX_GOAL_CHARS
+const NOTES_MAX = MAX_NOTES_CHARS
 
 export function ControlPanel({
   onFileSelect,

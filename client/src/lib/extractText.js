@@ -2,9 +2,11 @@
 // 설계: docs/design-hc2-md-context.md. 미리보기 렌더에는 관여하지 않고
 // sourceInsight.extractedText(AI 프롬프트 원문 컨텍스트)만 다룬다.
 
-// 원문 컨텍스트의 단일 예산 (PO-02). useRhwp 의 flat 추출과 서버 MD 채택이
-// 같은 상한을 공유한다 — 프롬프트 쪽에는 별도 상한이 없으므로 이것이 정본.
-export const MAX_SOURCE_TEXT_CHARS = 12000
+import { MAX_SOURCE_TEXT_CHARS } from '../../../shared/limits.js'
+
+// 원문 컨텍스트의 단일 예산 (PO-02). useRhwp 의 flat 추출과 서버 MD 채택이 같은
+// 상한을 공유하고, 서버도 같은 값(shared/limits.js)으로 초과 요청을 거절한다.
+export { MAX_SOURCE_TEXT_CHARS }
 const SERVER_EXTRACT_TIMEOUT_MS = 10000
 
 // 서버 MD 결과가 쓸 만하면 예산 내로 잘라 채택, 아니면 flat 유지.
