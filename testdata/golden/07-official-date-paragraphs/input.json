@@ -1,0 +1,27 @@
+{
+  "name": "07-official-date-paragraphs",
+  "description": "공문 날짜 표기(2026. 7. 3.)가 문단으로 쪼개지지 않고, 줄바꿈으로 나눈 문단이 줄 단위로 유지되는지 검사한다.",
+  "request": {
+    "title": "GOLDEN_07_TITLE",
+    "toc": ["회의 개요", "후속 조치"],
+    "sections": [
+      {"heading": "회의 개요", "body": "2026. 7. 3. 14:00에 GOLDEN_07_A 회의를 개최하였다. 시행일은 2026. 12. 31.까지로 한다."},
+      {"heading": "후속 조치", "body": "GOLDEN_07_B 첫 문단의 첫 문장이다. 같은 문단의 둘째 문장이다.\nGOLDEN_07_C 둘째 문단이다."}
+    ],
+    "diagrams": [],
+    "sourceMode": "hwpx-template",
+    "templateRelPath": "templates/gonmun.hwpx"
+  },
+  "expected": {
+    "markers_present": ["GOLDEN_07_TITLE", "GOLDEN_07_A", "GOLDEN_07_B", "GOLDEN_07_C"],
+    "dates_present": ["2026. 7. 3. 14:00에", "2026. 12. 31.까지로"],
+    "sentences_exactly_once": [
+      "2026. 7. 3. 14:00에 GOLDEN_07_A 회의를 개최하였다.",
+      "시행일은 2026. 12. 31.까지로 한다.",
+      "GOLDEN_07_B 첫 문단의 첫 문장이다. 같은 문단의 둘째 문장이다.",
+      "GOLDEN_07_C 둘째 문단이다."
+    ],
+    "template_leaks_forbidden": ["수요조사 : 00억원", "시스템개발 : 00억원", "OO부서의 협력", "환율 문제"],
+    "validation_error_count_max": 0
+  }
+}

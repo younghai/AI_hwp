@@ -349,6 +349,35 @@ def test_split_body_sentences_keeps_enumerators_attached():
     assert parts == ["준비 단계다.", "1. 자료 수집.", "2. 검토를 진행한다."]
 
 
+# 공문 날짜 표기("2026. 7. 3.")·항목 기호·약어는 문장 끝이 아니다. 예전 분리기는
+# ". " 마다 잘라 날짜를 여러 문단으로 조각냈다 (docs/lessons-learned.md 2026-12-14).
+@pytest.mark.parametrize("body, expected", [
+    ("2026. 7. 3. 14:00에 회의를 개최하였다. 참석자는 5명이다.",
+     ["2026. 7. 3. 14:00에 회의를 개최하였다.", "참석자는 5명이다."]),
+    ("시행일: 2026. 12. 31.까지 제출 바랍니다. 문의는 총무과로 한다.",
+     ["시행일: 2026. 12. 31.까지 제출 바랍니다.", "문의는 총무과로 한다."]),
+    ("가. 추진 배경을 설명한다. 나. 세부 계획은 별첨과 같다.",
+     ["가. 추진 배경을 설명한다.", "나. 세부 계획은 별첨과 같다."]),
+    ("No. 3 항목은 vs. 기존안 대비 우수하다. e.g. 처리 시간이 줄었다.",
+     ["No. 3 항목은 vs. 기존안 대비 우수하다.", "e.g. 처리 시간이 줄었다."]),
+    ("예산은 3.5억 원이다. 전년 대비 12% 증가했다! 왜 그런가? 인건비 때문이다.",
+     ["예산은 3.5억 원이다.", "전년 대비 12% 증가했다!", "왜 그런가?", "인건비 때문이다."]),
+    ("제출할 것. 기한은 내일이다.", ["제출할 것.", "기한은 내일이다."]),
+    ("1. 계획 수립 2. 실행 3. 평가", ["1. 계획 수립 2. 실행 3. 평가"]),
+    ("", []),
+    ("   \n  ", []),
+])
+def test_split_body_sentences_does_not_break_dates_markers_or_abbreviations(body, expected):
+    assert build_hwpx._split_body_sentences(body) == expected
+
+
+# 줄바꿈은 작성자가 정한 문단 구조다 — 줄 단위로만 나누고 줄 안의 문장은 합쳐 둔다.
+def test_split_body_sentences_keeps_explicit_lines_as_paragraphs():
+    body = "첫 문단입니다. 이어지는 문장.\n\n둘째 문단입니다."
+    assert build_hwpx._split_body_sentences(body) == ["첫 문단입니다. 이어지는 문장.", "둘째 문단입니다."]
+    assert build_hwpx._split_body_sentences("1.\n자료 수집\n가.\n검토") == ["1. 자료 수집", "가. 검토"]
+
+
 # ── C1 regression guard: table structure survives a build ────────────────────
 # The gonmun template has 2 tables / 6 cells, and its TITLE actually lives inside
 # a table cell. This locks the current behavior so any future "표 셀 치환" work

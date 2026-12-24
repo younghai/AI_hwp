@@ -85,20 +85,57 @@ def _normalize_paragraph(p: ET.Element, text: str) -> None:
             segs[0].set('textpos', '0')
 
 
-# 열거 번호만 남은 조각("1.", "12.") — 다음 조각에 붙여 "1. 항목" 이 두 문단으로
-# 쪼개지지 않게 한다 (INV-6). 소수점("3.5")은 점+공백이 아니라 애초에 분리되지 않는다.
-_ENUMERATOR_ONLY = re.compile(r"\d{1,2}\.")
+# 문장 끝 후보는 마침표·물음표·느낌표 바로 뒤에 공백이 오는 자리다. 소수점("3.5")과
+# 닫는 따옴표·괄호 앞의 마침표는 뒤에 공백이 없어 후보가 되지 않는다.
+_SENTENCE_BREAK = re.compile(r"(?<=[.?!])[ \t]+")
+# 아래 토큰으로 끝나는 자리는 문장 끝이 아니다. 판단이 애매하면 나누지 않는다 —
+# 덜 나누면 문단이 길어질 뿐이지만, 잘못 나누면 날짜·번호가 조각난다.
+_NUMERIC_TOKEN = re.compile(r"(?:\d+\.)+")        # "1." "2026." "7." "1.2." "2026.12.31."
+_ITEM_MARKER = re.compile(r"[가나다라마바사아자차카타파하]\.")  # 공문 항목 기호 "가." "나."
+_INITIALISM = re.compile(r"(?:[A-Za-z]\.)+")       # "e.g." "U.S." "A."
+_ABBREVIATIONS = frozenset({
+    "no.", "vs.", "etc.", "dr.", "mr.", "ms.", "mrs.", "prof.",
+    "inc.", "ltd.", "co.", "corp.", "st.", "fig.", "vol.", "approx.",
+})
+
+
+def _ends_sentence(token: str) -> bool:
+    if _NUMERIC_TOKEN.fullmatch(token) or _ITEM_MARKER.fullmatch(token) or _INITIALISM.fullmatch(token):
+        return False
+    return token.lower() not in _ABBREVIATIONS
+
+
+def _split_line_sentences(line: str) -> list[str]:
+    parts: list[str] = []
+    start = 0
+    for match in _SENTENCE_BREAK.finditer(line):
+        words = line[start:match.start()].split()
+        if not words or not _ends_sentence(words[-1]):
+            continue
+        parts.append(line[start:match.start()].strip())
+        start = match.end()
+    tail = line[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
 
 
 def _split_body_sentences(body_text: str) -> list[str]:
-    """Split AI body text into sentence-sized chunks for paragraph distribution."""
-    if not body_text:
+    """본문을 문단 단위 조각으로 나눈다 (조각 하나가 HWPX 문단 하나).
+
+    - 줄바꿈이 있으면 작성자가 정한 문단 구조로 보고 줄 단위로만 나눈다. 한 줄 안의
+      여러 문장은 한 문단으로 유지된다.
+    - 줄바꿈이 없으면 문장 단위로 나눈다 (본문 슬롯이 문장 하나씩인 양식에 맞춘
+      기존 동작). 날짜("2026. 7. 3."), 열거 번호, 항목 기호, 약어에서는 나누지 않는다.
+    - 번호·기호만 남은 줄("1.", "가.")은 다음 줄에 붙인다 (INV-6).
+    """
+    lines = [line.strip() for line in (body_text or "").splitlines() if line.strip()]
+    if not lines:
         return []
-    normalized = body_text.replace('. ', '.\n').replace('? ', '?\n').replace('! ', '!\n')
-    parts = [s.strip() for s in normalized.splitlines() if s.strip()]
+    parts = lines if len(lines) > 1 else _split_line_sentences(lines[0])
     merged: list[str] = []
     for part in parts:
-        if merged and _ENUMERATOR_ONLY.fullmatch(merged[-1]):
+        if merged and (_NUMERIC_TOKEN.fullmatch(merged[-1]) or _ITEM_MARKER.fullmatch(merged[-1])):
             merged[-1] = f"{merged[-1]} {part}"
         else:
             merged.append(part)
