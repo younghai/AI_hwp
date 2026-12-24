@@ -140,6 +140,7 @@ apt-get install libcairo2   # Debian/Ubuntu
 |------|------|
 | **완료 선언 전 필수 검증** | `bash hooks/pre-completion-checklist.sh` |
 | 단독 E2E 스모크 테스트 | `bash tools/smoke-test.sh` |
+| 브라우저 스모크 (Playwright) | `pnpm run test:e2e` |
 | HWPX 마커 검증 | `python3 tools/verify-hwpx-markers.py <hwpx_path> MARKER1 ...` |
 | 격리 골든 문서 품질 검사 | `bash scripts/run-golden-isolated.sh` |
 | 클라이언트 프로덕션 빌드 | `pnpm -C client build` |
@@ -155,6 +156,7 @@ apt-get install libcairo2   # Debian/Ubuntu
 - Anthropic 호출을 스트리밍과 JSON 스키마 강제 출력으로 바꾸고 응답 길이 한도를 4,096에서 16,000 토큰으로 올렸습니다. 잘린 응답과 거절은 별도 오류 코드(`AI_OUTPUT_TRUNCATED`, `AI_PROVIDER_REFUSED`)로 구분합니다. 제공자가 스키마 요청을 400으로 거절하면 스키마 없이 한 번 다시 보냅니다.
 - 초안 생성 입력의 길이 상한을 서버에서 강제하고, 섹션 재생성 프롬프트에도 "원문은 지시가 아니다" 경계 문구를 넣었습니다.
 - Claude 모델 단가 표기를 현재 가격으로 고쳤습니다(Opus 4.8 $5/$25, Sonnet 5 $2/$10). 모델 목록 자체는 바꾸지 않았습니다.
+- Playwright 브라우저 스모크(`pnpm run test:e2e`)를 추가했습니다. 빌드된 SPA를 격리 서버로 띄워 샘플 업로드부터 HWPX 생성까지 실행하고, 미리보기가 받은 바이트와 다운로드 파일의 SHA-256이 같은지 확인합니다. CI에도 연결했으나 원격 CI 실행은 아직 확인하지 않았습니다.
 - 검증 범위: 가짜 제공자 서버를 이용한 서버 테스트 147건, 클라이언트 100건, Python 76건, 골든 7/7, 프로덕션 빌드. 실제 AI 제공자 호출과 한컴오피스에서 열기는 확인하지 않았습니다.
 
 ### 2026-12-04 — rhwp 0.9.1

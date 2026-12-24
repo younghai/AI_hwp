@@ -21,6 +21,7 @@
 ### R1. "완료"라고 말하기 전에 E2E 테스트 증거를 보여라
 - syntax OK / 빌드 성공은 "기능 동작"을 의미하지 않는다
 - 브라우저 UI 동작은 내가 확인 못 하므로 **서버 API 레벨에서 실제 바이트를 검증**해야 한다
+- 브라우저 쪽(rhwp WASM 로딩, CSP, 생성본 렌더, 미리보기 바이트 = 다운로드 바이트)은 `pnpm run test:e2e` 로 확인한다. `@rhwp/core`·Vite·CSP 를 건드렸으면 반드시 실행
 - 다운로드된 HWPX 안에 AI 마커가 실제로 있는지 `tools/verify-hwpx-markers.py` 로 확인
 - **실수 이력**: 코드 변경 후 "완료" 선언 → 사용자가 실제로 동작 안 됨 발견 (AI 내용 누락, 글자 겹침, rhwp WASM 에러)
 
@@ -99,6 +100,7 @@
 | 서버 syntax 체크 | `cd server && for f in index.js lib/*.js services/*.js routes/*.js; do node --check "$f"; done` |
 | Python 스크립트 syntax | `python3 -m py_compile scripts/build_hwpx.py` |
 | **E2E smoke test** | `bash tools/smoke-test.sh` |
+| **브라우저 스모크 (Playwright)** | `pnpm run test:e2e` — 빌드된 SPA + 격리 서버, API 키 없이 데모 제공자로 실행 |
 | **HWPX 내용 검증** | `python3 tools/verify-hwpx-markers.py <file> MARKER1 MARKER2` |
 
 ---

@@ -6,6 +6,9 @@ server/node_modules/
 # Build artifacts
 client/dist/
 
+# Playwright 실패 산출물 (trace, screenshot)
+e2e/.results/
+
 # Generated HWPX output + private work dir (per-run, do not track)
 generated/
 .work/

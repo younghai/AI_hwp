@@ -62,3 +62,11 @@ jobs:
 
       - name: Isolated golden document quality and file preservation
         run: bash scripts/run-golden-isolated.sh
+
+      # 빌드된 SPA 를 격리 서버로 띄워 실제 브라우저에서 한 번 돈다: rhwp WASM 로딩,
+      # CSP, 생성본 렌더, "미리보기 == 다운로드" 바이트 일치 (CLAUDE.md R1~R3).
+      - name: Install Chromium for the browser smoke test
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Browser smoke (upload → draft → build → preview equals download)
+        run: pnpm exec playwright test
