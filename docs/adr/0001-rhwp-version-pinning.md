@@ -1,11 +1,11 @@
 # ADR 0001: `@rhwp/core` 버전 pin
 
-**Status**: Accepted — 2026-04-20 · **Updated 2026-12-04 (현재 pin `0.9.1`)**
+**Status**: Accepted — 2026-04-20 · **Updated 2026-12-24 (현재 pin `0.9.3`)**
 **Context**: `client/package.json`, `server/package.json`
 
 ## Decision
 
-클라이언트와 서버의 `@rhwp/core`는 같은 버전으로 **exact pin** 한다. 현재 고정 버전은 `0.9.1`이다.
+클라이언트와 서버의 `@rhwp/core`는 같은 버전으로 **exact pin** 한다. 현재 고정 버전은 `0.9.3`이다.
 아래 Rationale의 0.7.2/0.7.3 은 이 결정을 낳은 최초 사고 기록이며, 현재 버전이 아니다.
 
 ## Rationale
@@ -37,6 +37,7 @@ rhwp.js 글루와 WASM 바이너리 바인딩 해시 (0.7.3) 는 일치했지만
 
 ## Update Log
 
+- **2026-12-24**: 클라이언트와 서버의 `@rhwp/core`를 `0.9.1`에서 `0.9.3`으로 고정했다. lockfile에는 npm 공식 메타데이터의 SHA-512 무결성 값을 반영했다. [rhwp 0.9.3 릴리스 노트](https://github.com/edwardkim/rhwp/releases/tag/v0.9.3)
 - **2026-07-10**: `0.7.2` → `0.7.17` 로 exact pin 승격. 브라우저 실측(샘플→미리보기 3p→AI 생성→빌드→다운로드, 콘솔 에러 0)과 컨테이너 E2E 통과 확인. exact-pin 결정은 유지. (당시 이 ADR 갱신 스텝 4가 누락됐던 것을 리팩토링 감사에서 발견·정정.)
 - **2026-09-25**: `0.7.17` → `0.8.6` 로 exact pin 승격 (lockfile 변경은 `@rhwp/core` 한 건).
   - 호환성: 사용 API(`default` init, `new HwpDocument(Uint8Array)`, `pageCount()`, `renderPageSvg()`, `free()`) 시그니처 동일. 업스트림 CHANGELOG 0.7.18~0.8.6 전 구간 "공개 API 하위 호환 유지", 0.8.x 신규 API는 추가형(opt-in). wasm-bindgen 호스트 import 추가분은 `getRandomValues`·`putImageData`·`setTransform`(표준 브라우저 API)뿐 — 0.7.3 사고 같은 커스텀 전역 요구 없음.

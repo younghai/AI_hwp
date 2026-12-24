@@ -154,9 +154,14 @@ apt-get install libcairo2   # Debian/Ubuntu
 
 이 이력은 `codex/hwp-quality-safety-2026-09-27` 브랜치의 통합본 기준입니다. 이 브랜치는 저장소 루트에서 실행합니다. [기존 main의 v4](https://github.com/younghai/AI_hwp/tree/main/v4)는 별도 버전입니다.
 
-### 2026-12-24 — 문서 품질 점검 결과와 알려진 문제
+### 2026-12-24 — rhwp 0.9.3 업데이트
 
-클라이언트와 서버에 설치한 `@rhwp/core`는 **0.9.1**입니다. [0.9.3](https://github.com/edwardkim/rhwp/releases/tag/v0.9.3)은 표의 쪽 나눔과 저장 호환성 개선을 검토 중인 후보입니다. 아래 결과는 0.9.1에서 확인했습니다.
+- 클라이언트와 서버의 `@rhwp/core`를 0.9.1에서 **0.9.3으로 함께 변경**하고 lockfile의 npm 무결성 값을 갱신했습니다. 설치 시 `pnpm install --frozen-lockfile`을 사용합니다.
+- 통합 브랜치에 코드를 올리면 설치, 테스트, 브라우저 미리보기와 다운로드 파일 일치를 GitHub Actions에서 검사합니다. [rhwp 0.9.3 릴리스 노트](https://github.com/edwardkim/rhwp/releases/tag/v0.9.3)
+
+### 2026-12-24 — 0.9.1 문서 품질 점검 결과
+
+아래 결과는 업데이트 전 **0.9.1**에서 확인했습니다. 0.9.3에서 각 현상이 해결됐는지는 별도로 확인해야 합니다.
 
 | 점검 항목 | 결과 | 사용 시 확인할 점 |
 | --- | --- | --- |
@@ -240,7 +245,7 @@ bash tools/smoke-test.sh         # 정상성 재검증
 
 ## 🔗 참고
 
-- 문서 파싱/렌더링/변환: [`@rhwp/core`](https://www.npmjs.com/package/@rhwp/core) (`0.9.1` exact pin)
+- 문서 파싱/렌더링/변환: [`@rhwp/core`](https://www.npmjs.com/package/@rhwp/core) (`0.9.3` exact pin)
 - HWPX 빌더: [`scripts/build_hwpx.py`](./scripts/build_hwpx.py) (repo 내장)
 
 ## ⚖️ 라이선스

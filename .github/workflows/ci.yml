@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, codex/hwp-quality-safety-2026-09-27]
   pull_request:
 
 jobs:
@@ -31,6 +31,9 @@ jobs:
 
       - name: Install Node dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Show installed rhwp versions
+        run: pnpm -r list @rhwp/core --depth 0
 
       - name: Install Python dev dependencies
         run: pip install -r requirements-dev.txt
