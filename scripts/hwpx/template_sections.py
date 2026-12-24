@@ -5,11 +5,7 @@ from xml.etree import ElementTree as ET
 
 from defusedxml.common import DefusedXmlException
 
-from hwpx.namespaces import _safe_parse
-
-
-OPF = "http://www.idpf.org/2007/opf/"
-SUPPORTED_SECTION_PATH = "Contents/section0.xml"
+from hwpx.namespaces import HS, OPF, _safe_parse, qn
 
 
 class TemplateSectionLayoutError(Exception):
@@ -23,7 +19,7 @@ def _normalized_href(raw_href: str) -> str:
     return href.as_posix()
 
 
-def assert_supported_section_layout(working_dir: Path) -> Path:
+def load_template_sections(working_dir: Path) -> list[tuple[Path, ET.ElementTree]]:
     content_path = working_dir / "Contents" / "content.hpf"
     if not content_path.is_file():
         raise TemplateSectionLayoutError("템플릿에 문서 구성 정보가 없습니다.")
@@ -65,8 +61,17 @@ def assert_supported_section_layout(working_dir: Path) -> Path:
         for path in (working_dir / "Contents").glob("section*.xml")
         if path.is_file()
     )
-    if manifest_hrefs != actual_hrefs or sorted(spine_hrefs) != actual_hrefs:
+    if "Contents/section0.xml" not in actual_hrefs or manifest_hrefs != actual_hrefs or sorted(spine_hrefs) != actual_hrefs:
         raise TemplateSectionLayoutError("템플릿의 문서 구역 manifest, spine, 파일 구성이 일치하지 않습니다.")
-    if actual_hrefs != [SUPPORTED_SECTION_PATH]:
-        raise TemplateSectionLayoutError("여러 XML 구역이 포함된 HWPX 템플릿은 아직 지원하지 않습니다.")
-    return working_dir / SUPPORTED_SECTION_PATH
+
+    sections = []
+    for href in spine_hrefs:
+        section_path = working_dir / href
+        try:
+            section = _safe_parse(section_path)
+        except (OSError, ET.ParseError, DefusedXmlException) as exc:
+            raise TemplateSectionLayoutError("템플릿의 문서 구역 XML이 올바르지 않습니다.") from exc
+        if section.getroot().tag != qn("sec", HS):
+            raise TemplateSectionLayoutError("템플릿의 문서 구역 XML이 올바르지 않습니다.")
+        sections.append((section_path, section))
+    return sections

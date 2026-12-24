@@ -19,24 +19,18 @@ run_case() {
     local input_json="$case_dir/input.json"
     if [ ! -f "$input_json" ]; then return; fi
 
-    local requires_converter
-    requires_converter=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("1" if d["request"].get("requiresConverter") else "")' "$input_json")
-    if [ -n "$requires_converter" ] && { [ ! -f "$ROOT/vendor/hwpconverter/hwpConverter.jar" ] || ! java -version >/dev/null 2>&1; }; then
-        echo "  ⊘ $name — converter 없음, 스킵"
-        return
-    fi
-
     TOTAL=$((TOTAL + 1))
     echo "── case: $name ──"
     local tmp
     tmp="$(mktemp -d)"
 
-    local title toc sections diagrams template doctype docfields
+    local title toc sections diagrams template doctype docfields source_mode
     title=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["request"]["title"])' "$input_json")
     toc=$(python3 -c 'import json,sys; print("\n".join(json.load(open(sys.argv[1]))["request"]["toc"]))' "$input_json")
     sections=$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["request"]["sections"], ensure_ascii=False))' "$input_json")
     diagrams=$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["request"].get("diagrams", []), ensure_ascii=False))' "$input_json")
     template=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["request"]["templateRelPath"])' "$input_json")
+    source_mode=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["request"].get("sourceMode", "hwpx-template"))' "$input_json")
     doctype=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["request"].get("docType", ""))' "$input_json")
     docfields=$(python3 -c 'import json,sys; v=json.load(open(sys.argv[1]))["request"].get("docFields"); print(json.dumps(v, ensure_ascii=False) if v else "")' "$input_json")
 
@@ -53,7 +47,7 @@ run_case() {
 
     if ! curl --fail-with-body -sS -X POST "$SERVER_URL/api/export-hwpx" \
         -F "title=$title" -F "toc=$toc" -F "sections=$sections" \
-        -F "diagrams=$diagrams" -F "sourceMode=hwpx-template" \
+        -F "diagrams=$diagrams" -F "sourceMode=$source_mode" \
         ${extra_args[@]+"${extra_args[@]}"} -F "sourceFile=@$ROOT/$template" > "$tmp/resp.json"; then
         echo "  ✗ API 요청 실패 ($tmp)"
         cat "$tmp/resp.json"

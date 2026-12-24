@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import logging
 import xml.etree.ElementTree as ET
+from itertools import count
 from pathlib import Path
 
 from diagram_templates import CANVAS_H_MM, CANVAS_W_MM, MM, render_diagram
-from hwpx.namespaces import HP, _safe_parse
+from hwpx.editable_tables import (
+    EDITABLE_TYPES, build_diagram_table, diagram_column_widths, diagram_table_rows, table_style,
+)
+from hwpx.namespaces import HP, OPF, _safe_parse, qn
 
 
 # Combined sections+diagrams magic-key contract is documented in server/lib/sections.js.
@@ -67,55 +71,60 @@ def _has_valid_client_png(diag_spec: dict) -> bool:
 
 def embed_diagrams(
     working_dir: Path,
+    section_roots: list[ET.Element],
     diagrams: list[dict],
-    section_headings_by_id: dict[str, str] | None = None,
+    section_headings_by_id: dict[str, ET.Element],
+    expected_tables: dict | None = None,
 ) -> dict:
-    """Embed each diagram as a PNG into the HWPX document and RETURN a report
-    (review D2 — diagram embed visibility).
+    """Place editable tables and flowchart images in the same order as the draft.
 
-    PNG bytes come from the client's pre-rendered image when available, else from
-    a server-side cairosvg render (see _diagram_png_bytes). A diagram with no
-    obtainable PNG is skipped (recorded in report["skipped"]) rather than failing
-    the build. The Node caller surfaces "N/M개 반영" from this report so silent
-    drops become visible.
-
-    Placement (SPEC-P1b): a diagram carrying `afterSectionId` is anchored by
-    EXACT match against that section's heading text (resolved via
-    section_headings_by_id) — id wins over the legacy `afterSection` substring
-    match, whose "first paragraph CONTAINING the name" heuristic can misplace
-    on short/duplicated headings (review INV-4). Legacy substring remains the
-    fallback for id-less callers.
+    Place ID-anchored diagrams beside the actual heading paragraph, including
+    when two sections share the same heading text. Older drafts use the text hint.
     """
+    uses_tables = any(spec.get("type") in EDITABLE_TYPES for spec in diagrams)
+    uses_images = any(spec.get("type") not in EDITABLE_TYPES for spec in diagrams)
     report = {
         "requestedCount": len(diagrams),
         "embeddedCount": 0,
-        "cairosvgAvailable": _cairosvg_available(),
+        "cairosvgAvailable": uses_images and _cairosvg_available(),
         "embedded": [],
         "skipped": [],
     }
-    section_path = working_dir / "Contents" / "section0.xml"
-    content_hpf  = working_dir / "Contents" / "content.hpf"
-    bin_dir      = working_dir / "BinData"
-    bin_dir.mkdir(exist_ok=True)
+    content_hpf = working_dir / "Contents" / "content.hpf"
+    bin_dir = working_dir / "BinData"
+    if uses_images:
+        bin_dir.mkdir(exist_ok=True)
 
-    tree = _safe_parse(section_path)
-    root = tree.getroot()
-
-    # Collect all paragraphs in document order
-    all_paras = list(root.iter(f"{{{HP}}}p"))
+    top_level_paragraphs = [
+        (root, paragraph) for root in section_roots for paragraph in root.findall(f"{{{HP}}}p")
+    ]
+    placement_by_paragraph = {
+        paragraph: (root, container)
+        for root, container in top_level_paragraphs for paragraph in container.iter(f"{{{HP}}}p")
+    }
 
     hpf_tree = _safe_parse(content_hpf)
     hpf_root = hpf_tree.getroot()
-    manifest_ns = "http://www.idpf.org/2007/opf/"
-
     bin_counter = 1
+    manifest = hpf_root.find(f"{{{OPF}}}manifest")
+    existing_ids = {item.get("id", "") for item in manifest.findall(f"{{{OPF}}}item")}
+    last_insertions: dict[ET.Element, ET.Element] = {}
+    object_ids = {item.get("id", "") for root in section_roots for item in root.iter()}
+    z_orders = {item.get("zOrder", "") for root in section_roots for item in root.iter()}
+    next_id = (str(value) for value in count(1_000_000) if str(value) not in object_ids)
+    next_z = (str(value) for value in count(0) if str(value) not in z_orders)
+    widths = diagram_column_widths(section_roots) if uses_tables else {}
+    style = table_style(_safe_parse(working_dir / "Contents" / "header.xml").getroot()) if uses_tables else None
 
-    # Find existing BIN IDs to avoid collision
-    existing_ids = set()
-    for item in hpf_root.iter(f"{{{manifest_ns}}}item"):
-        existing_ids.add(item.get("id", ""))
-    while f"BIN{bin_counter:04d}" in existing_ids:
-        bin_counter += 1
+    def place(placement, paragraphs):
+        if placement is None:
+            section_roots[-1].extend(paragraphs)
+            return
+        parent, anchor = placement
+        previous = last_insertions.get(anchor, anchor)
+        index = list(parent).index(previous) + 1
+        parent[index:index] = paragraphs
+        last_insertions[anchor] = paragraphs[-1]
 
     # Page content width in HWPU (A4 = 59528 wide, margins ~11338, usable ~47341+border)
     # From section0.xml observed: usable horzsize ≈ 48188
@@ -132,6 +141,31 @@ def embed_diagrams(
             "title": diag_spec.get("title", ""),
             "afterSection": after_section,
         }
+        heading = section_headings_by_id.get(diag_spec.get("afterSectionId", ""))
+        placement = placement_by_paragraph.get(heading)
+        if placement is None and after_section:
+            placement = next((
+                (root, paragraph) for root, paragraph in top_level_paragraphs
+                if any(after_section in (t.text or "") for t in paragraph.iter(qn("t")))
+            ), None)
+
+        if meta["type"] in EDITABLE_TYPES:
+            rows = diagram_table_rows(diag_spec)
+            anchor = placement[1] if placement is not None else section_roots[-1]
+            width = widths[anchor]
+            if len(rows) < 2 or width < 3600:
+                reason = "표에 넣을 행이 없습니다." if len(rows) < 2 else "원본 양식의 열이 너무 좁습니다."
+                report["skipped"].append({**meta, "reason": reason})
+                continue
+            table_id = next(next_id)
+            paragraphs = build_diagram_table(rows, meta["title"], width, style, table_id, next(next_z))
+            place(placement, paragraphs)
+            report["embeddedCount"] += 1
+            entry = {**meta, "source": "native-table", "rowCount": len(rows) - 1}
+            report["embedded"].append(entry)
+            if expected_tables is not None:
+                expected_tables[table_id] = (rows, entry)
+            continue
 
         source = "client" if _has_valid_client_png(diag_spec) else "cairosvg"
         png_bytes = _diagram_png_bytes(diag_spec)
@@ -142,7 +176,9 @@ def embed_diagrams(
             })
             continue
 
-        bin_id   = f"BIN{bin_counter:04d}"
+        while f"BIN{bin_counter:04d}" in existing_ids or (bin_dir / f"BIN{bin_counter:04d}.png").exists():
+            bin_counter += 1
+        bin_id = f"BIN{bin_counter:04d}"
         png_name = f"{bin_id}.png"
         png_path = bin_dir / png_name
         png_path.write_bytes(png_bytes)
@@ -152,42 +188,19 @@ def embed_diagrams(
         report["embedded"].append({**meta, "binId": bin_id, "source": source})
 
         # Register in content.hpf manifest
-        item_el = ET.SubElement(hpf_root, f"{{{manifest_ns}}}item")
+        item_el = ET.SubElement(manifest, f"{{{OPF}}}item")
         item_el.set("id", bin_id)
         item_el.set("href", f"BinData/{png_name}")
         item_el.set("media-type", "image/png")
 
-        # Find the insertion point. Prefer the id-resolved heading (exact text
-        # match); fall back to the legacy afterSection substring heuristic.
-        insert_after_para = None
-        target_id = diag_spec.get("afterSectionId", "")
-        target_heading = (section_headings_by_id or {}).get(target_id, "") if target_id else ""
-        if target_heading:
-            for para in all_paras:
-                for t in para.findall(f".//{{{HP}}}t"):
-                    if (t.text or "").strip() == target_heading:
-                        insert_after_para = para
-                        break
-                if insert_after_para is not None:
-                    break
-        if insert_after_para is None and after_section:
-            for para in all_paras:
-                t_nodes = [t for t in para.findall(f".//{{{HP}}}t") if t.text]
-                for t in t_nodes:
-                    if after_section in (t.text or ""):
-                        insert_after_para = para
-                        break
-                if insert_after_para is not None:
-                    break
-
         # Build <hp:p> containing <hp:pic>
-        pic_id = bin_counter * 1000 + 1  # arbitrary unique numeric ID
+        pic_id = next(next_id)
 
         new_para_str = (
             f'<hp:p xmlns:hp="{HP}" id="0" paraPrIDRef="0" styleIDRef="0"'
             f' pageBreak="0" columnBreak="0" merged="0">'
             f'<hp:run charPrIDRef="0">'
-            f'<hp:pic id="{pic_id}" zOrder="0" numberingType="NONE"'
+            f'<hp:pic id="{pic_id}" zOrder="{next(next_z)}" numberingType="NONE"'
             f' textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES"'
             f' lock="0" dropcapstyle="None">'
             f'<hp:sz width="{diag_w}" widthRelTo="ABSOLUTE"'
@@ -213,18 +226,8 @@ def embed_diagrams(
             f'</hp:p>'
         )
 
-        new_para = ET.fromstring(new_para_str)
+        place(placement, [ET.fromstring(new_para_str)])
 
-        # Insert after the target paragraph in the tree
-        parent = root  # section root contains paragraphs directly
-        para_list = list(parent)
-        if insert_after_para is not None and insert_after_para in para_list:
-            idx = para_list.index(insert_after_para)
-            parent.insert(idx + 1, new_para)
-        else:
-            # Append at end of section
-            parent.append(new_para)
-
-    tree.write(section_path, encoding="utf-8", xml_declaration=True)
-    hpf_tree.write(content_hpf, encoding="utf-8", xml_declaration=True)
+    if bin_counter > 1:
+        hpf_tree.write(content_hpf, encoding="utf-8", xml_declaration=True)
     return report

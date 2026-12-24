@@ -35,6 +35,7 @@ class Violation:
 @dataclass
 class ValidationReport:
     violations: list[Violation] = field(default_factory=list)
+    budget_checks: dict[str, int] = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
@@ -53,6 +54,8 @@ class ValidationReport:
 
     def extend(self, other: "ValidationReport") -> None:
         self.violations.extend(other.violations)
+        for status, count in other.budget_checks.items():
+            self.budget_checks[status] = self.budget_checks.get(status, 0) + count
 
     def to_dict(self) -> dict:
         return {
@@ -60,6 +63,7 @@ class ValidationReport:
             "errorCount": self.error_count,
             "warningCount": self.warning_count,
             "violations": [v.to_dict() for v in self.violations],
+            **({"budgetChecks": self.budget_checks} if self.budget_checks else {}),
         }
 
     def to_json(self, *, indent: int = 2) -> str:

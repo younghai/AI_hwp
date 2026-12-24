@@ -18,6 +18,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from gen_table_fixture import build_table_fixture
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BUILD = REPO_ROOT / "scripts" / "build_hwpx.py"
 OUT_DIR = REPO_ROOT / "templates" / "samples"
@@ -67,6 +69,8 @@ def build_one(doc_type: str, title: str, headings: list[str]) -> Path:
 
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+    build_table_fixture(OUT_DIR / "gonmun-contact-sample.hwpx", OUT_DIR / "gonmun-sample.hwpx",
+                        rows=[("담당자", "기획팀"), ("담당자", "운영팀")])
     for doc_type, (title, headings) in STARTERS.items():
         out = build_one(doc_type, title, headings)
         print(f"✓ {doc_type}: {out.relative_to(REPO_ROOT)}")

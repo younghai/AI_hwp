@@ -228,13 +228,27 @@ def test_no_outline_usage_falls_back_to_insertion(tmp_path: Path):
         {"heading": toc[1], "body": "HC1_NO_OUTLINE_BETA 고유 본문."},
     ]
 
-    output = _build_hwpx(tmp_path, sections, toc, NO_OUTLINE_FIXTURE)
+    template = tmp_path / "mixed-run.hwpx"
+    with zipfile.ZipFile(NO_OUTLINE_FIXTURE) as source, zipfile.ZipFile(template, "w") as target:
+        for info in source.infolist():
+            data = source.read(info)
+            if info.filename == "Contents/section0.xml":
+                root = ET.fromstring(data)
+                run = root[0].find(f"{{{HP}}}run")
+                ET.SubElement(run, f"{{{HP}}}t").text = "STALE_MIXED_RUN_TEXT"
+                data = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+            target.writestr(info, data)
+    output = _build_hwpx(tmp_path, sections, toc, template)
     output_xml = _section_xml(output)
 
     assert _heading_texts(output_xml)[:2] == toc
     assert output_xml.count("HC1_NO_OUTLINE_ALPHA") == 1
     assert output_xml.count("HC1_NO_OUTLINE_BETA") == 1
-    assert "최신 기술을 접목한 OOOO 시스템" in output_xml
+    assert "최신 기술을 접목한 OOOO 시스템" not in output_xml
+    assert "2024년도까지 시스템 오픈" not in output_xml
+    assert "STALE_MIXED_RUN_TEXT" not in output_xml
+    assert output_xml.count("<hp:tbl") == 2
+    assert output_xml.count("<hp:secPr") == 1
 
 
 @pytest.mark.skipif(not GONMUN_TEMPLATE.exists(), reason="template missing")

@@ -102,7 +102,7 @@ def _set_cell_text(cell: ET.Element, text: str) -> None:
         run.remove(t)
 
 
-def build_table_fixture(dest: Path, source: Path = SOURCE_TEMPLATE) -> Path:
+def build_table_fixture(dest: Path, source: Path = SOURCE_TEMPLATE, rows=FORM_ROWS) -> Path:
     """Write a label/value-table HWPX fixture derived from `source` to `dest`.
 
     Returns the destination path. Deterministic: same inputs → same bytes.
@@ -139,9 +139,9 @@ def build_table_fixture(dest: Path, source: Path = SOURCE_TEMPLATE) -> Path:
         for tr in new_tbl.findall(_tag("tr")):
             new_tbl.remove(tr)
         new_tbl.set("colCnt", "2")
-        new_tbl.set("rowCnt", str(len(FORM_ROWS)))
+        new_tbl.set("rowCnt", str(len(rows)))
 
-        for row_idx, (label, value) in enumerate(FORM_ROWS):
+        for row_idx, (label, value) in enumerate(rows):
             tr = ET.SubElement(new_tbl, _tag("tr"))
             for col_idx, text in enumerate((label, value)):
                 cell = copy.deepcopy(base_cell)

@@ -67,10 +67,19 @@ def test_match_field_exact_label():
     assert build_hwpx._match_field("참석자", fields) is fields[0]
 
 
-def test_match_field_synonym_substring():
-    # a form cell labeled "일시" is a synonym of the "회의 일시" field label
+def test_match_field_known_alias():
     fields = [{"key": "meetingDate", "label": "회의 일시", "value": "x"}]
     assert build_hwpx._match_field("일시", fields) is fields[0]
+
+
+def test_match_field_does_not_confuse_dates_or_override_exact_label():
+    fields = [
+        {"key": "date", "label": "일자", "value": "2026-12-08"},
+        {"key": "start", "label": "시작일자", "value": "2026-12-15"},
+    ]
+    assert build_hwpx._match_field("시작일자", fields) is fields[1]
+    assert build_hwpx._match_field("종료일자", fields) is None
+    assert build_hwpx._match_field("참석 인원", [{"key": "attendees", "label": "참석자"}]) is None
 
 
 def test_match_field_ignores_trailing_colon_and_spaces():
@@ -97,7 +106,7 @@ def test_apply_label_value_fills_value_and_marks_consumed(tmp_path: Path):
         {"key": "meetingDate", "label": "회의 일시", "value": "2026-07-03 14:00"},
         {"key": "attendees", "label": "참석자", "value": "김대표, 이과장"},
     ]
-    consumed = build_hwpx._apply_label_value_fields(root, fields)
+    consumed = build_hwpx._apply_label_value_fields([root], fields)
 
     assert _row_label_value(_form_table(root)) == [
         ("일시", "2026-07-03 14:00"),
@@ -113,7 +122,7 @@ def test_apply_label_value_no_fields_is_noop(tmp_path: Path):
     fx = build_table_fixture(tmp_path / "fx.hwpx")
     root = _section_root(fx)
     before = _all_texts(root)
-    consumed = build_hwpx._apply_label_value_fields(root, [])
+    consumed = build_hwpx._apply_label_value_fields([root], [])
     assert consumed == set()
     assert _all_texts(root) == before
 
@@ -124,10 +133,24 @@ def test_apply_label_value_unknown_labels_is_noop(tmp_path: Path):
     before = _all_texts(root)
     # labels that match nothing → value cells untouched, nothing consumed
     consumed = build_hwpx._apply_label_value_fields(
-        root, [{"key": "x", "label": "존재하지않는라벨", "value": "V"}]
+        [root], [{"key": "x", "label": "존재하지않는라벨", "value": "V"}]
     )
     assert consumed == set()
     assert _all_texts(root) == before
+
+
+def test_identical_labels_across_sections_require_confirmation(tmp_path):
+    fixture = build_table_fixture(tmp_path / "form.hwpx")
+    roots = [_section_root(fixture), _section_root(fixture)]
+    fields = [{"key": "attendees", "label": "참석자", "value": "선택할 값"}]
+    warnings = []
+
+    consumed = build_hwpx._apply_label_value_fields(roots, fields, warnings)
+
+    assert len(consumed) == 4
+    assert all(_row_label_value(_form_table(root))[1] == ("참석자", "") for root in roots)
+    assert [warning["code"] for warning in warnings] == ["V14003"]
+    assert "구역 1" in warnings[0]["location"] and "구역 2" in warnings[0]["location"]
 
 
 # ── golden: full CLI build with --doc-fields (design steps 1-4 together) ───────

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from hwpx.eltree import ParentIndex
 from hwpx.fields import _apply_label_value_fields
-from hwpx.namespaces import HH, HP, _safe_parse
+from hwpx.namespaces import HH, HP, _safe_parse, qn
 from hwpx.paragraphs import (
     _clone_paragraph_for_text,
     _direct_text_first,
@@ -27,12 +27,13 @@ _HEADING1_PATTERNS = [
 
 def detect_heading_style_ids(header_xml: Path) -> frozenset[str]:
     """header.xml 의 스타일 이름을 분석해 섹션 헤딩에 해당하는 styleIDRef 집합을 반환합니다.
-    인식 불가 시 {'1'} 을 기본값으로 반환합니다."""
+    인식 불가 시 선언된 스타일 1을 기본값으로 사용합니다."""
     try:
         tree = _safe_parse(header_xml)
         root = tree.getroot()
+        styles = root.findall(f".//{{{HH}}}style")
         ids: set[str] = set()
-        for style in root.findall(f".//{{{HH}}}style"):
+        for style in styles:
             name = style.get("name", "").lower().strip()
             eng = style.get("engName", "").lower().strip()
             combined = name + " " + eng
@@ -40,10 +41,12 @@ def detect_heading_style_ids(header_xml: Path) -> frozenset[str]:
                 sid = style.get("id", "")
                 if sid:
                     ids.add(sid)
-        return frozenset(ids) if ids else frozenset({"1"})
+        if not ids and any(style.get("id") == "1" for style in styles):
+            ids.add("1")
+        return frozenset(ids)
     except Exception as exc:
         logging.warning("detect_heading_style_ids failed: %s", exc)
-        return frozenset({"1"})
+        return frozenset()
 
 
 def _insert_sections_after(
@@ -52,28 +55,31 @@ def _insert_sections_after(
     pairs: list[tuple[str, str]],
     body_template: ET.Element,
     heading_style_id: str | None,
-) -> ET.Element:
-    """anchor_para 뒤에 (heading, body) 쌍들을 heading+본문문장 문단으로 삽입."""
+) -> list[ET.Element]:
+    headings = []
     cur = anchor_para
     for section_name, body in pairs:
         heading_clone = _clone_paragraph_for_text(body_template, section_name)
         if heading_style_id is not None:
             heading_clone.set("styleIDRef", heading_style_id)
         cur = index.insert_after(cur, heading_clone)
+        headings.append(cur)
         for sentence in _split_body_sentences(body):
             cur = index.insert_after(cur, _clone_paragraph_for_text(body_template, sentence))
-    return cur
+    return headings
 
 
 def apply_smart_replacements(
     working_dir: Path,
+    section_roots: list[ET.Element],
     title: str,
     toc: list[str],
     source_document: str,
     section_items: list[dict] | None = None,
     doc_date: str | None = None,
     doc_fields: list[dict] | None = None,
-) -> None:
+    field_warnings: list[dict] | None = None,
+) -> dict[str, ET.Element]:
     """Two-pass replacement that maps AI-generated content to template
     sections by INDEX, then normalizes each paragraph to remove stale
     runs/positioning that cause visual overlap.
@@ -83,19 +89,22 @@ def apply_smart_replacements(
     toc[i] and section_items[i] describe the same section by construction —
     duplicate headings therefore stay distinct sections (SPEC-P1b)."""
     header_path = working_dir / "Contents" / "header.xml"
-    section_path = working_dir / "Contents" / "section0.xml"
 
     heading_ids = detect_heading_style_ids(header_path)
     # Deterministic when --doc-date is supplied; otherwise today (review PY-P2).
     now_label = doc_date or datetime.now().strftime("%Y.%m.%d")
 
-    tree = _safe_parse(section_path)
-    root = tree.getroot()
-
-    # Parent map + insertion bookkeeping (ET has no parent pointers).
-    index = ParentIndex(root)
-
-    consumed_paras = _apply_label_value_fields(root, doc_fields)
+    index = ParentIndex(*section_roots)
+    consumed_paras = _apply_label_value_fields(section_roots, doc_fields, field_warnings)
+    for root in section_roots:
+        for tag in ("header", "footer", "footNote", "endNote"):
+            for control in root.iter(qn(tag)):
+                consumed_paras.update(control.iter(qn("p")))
+    paragraphs = [
+        p for root in section_roots for p in root.iter(f"{{{HP}}}p")
+        if p not in consumed_paras and _paragraph_has_direct_text(p)
+    ]
+    top_level = {p for root in section_roots for p in root.findall(f"{{{HP}}}p")}
 
     # Pass 1: classify each paragraph
     # Skip wrapper paragraphs (whose text lives inside nested tables) by
@@ -105,18 +114,14 @@ def apply_smart_replacements(
     sections: list[dict] = []  # [{'heading_p', 'body_ps'}]
     current: dict | None = None
 
-    for p in root.iter(f"{{{HP}}}p"):
-        if p in consumed_paras:
-            continue
-        if not _paragraph_has_direct_text(p):
-            continue
+    for p in paragraphs:
         style_id = p.get("styleIDRef", "0")
         text_first = _direct_text_first(p)
 
         if title_para is None:
             title_para = p
             continue
-        if meta_para is None and text_first.startswith("<"):
+        if meta_para is None and current is None and text_first.startswith("<"):
             meta_para = p
             continue
         if style_id in heading_ids:
@@ -131,11 +136,7 @@ def apply_smart_replacements(
         sections.append(current)
 
     non_heading_style_counts: Counter[str] = Counter()
-    for p in root.iter(f"{{{HP}}}p"):
-        if p in consumed_paras:
-            continue
-        if not _paragraph_has_direct_text(p):
-            continue
+    for p in paragraphs:
         style_id = p.get("styleIDRef", "0")
         if style_id not in heading_ids:
             non_heading_style_counts[style_id] += 1
@@ -150,37 +151,34 @@ def apply_smart_replacements(
         _normalize_paragraph(meta_para, f"<원본문서 : {source_document}, {now_label}>")
 
     items = section_items or []
+    heading_paragraphs = []
 
     def _body_at(k: int) -> str:
         return items[k]["body"] if k < len(items) else ""
 
-    if not sections and toc:
-        anchor_para = meta_para or title_para
-        parent = index.parent_of(anchor_para) if anchor_para is not None else None
-        body_template: ET.Element | None = None
-        for p in root.iter(f"{{{HP}}}p"):
-            if p in consumed_paras:
-                continue
-            if not _paragraph_has_direct_text(p):
-                continue
-            if p.get("styleIDRef", "0") == body_style_id:
-                body_template = p
+    if not sections and toc and title_para is not None:
+        anchor_para = meta_para if meta_para is not None else title_para
+        while anchor_para not in top_level:
+            parent = index.parent_of(anchor_para)
+            if parent is None:
                 break
-        if body_template is None:
-            for p in root.iter(f"{{{HP}}}p"):
-                if p in consumed_paras:
-                    continue
-                if _paragraph_has_direct_text(p):
-                    body_template = p
-                    break
-        if parent is not None and body_template is not None and anchor_para is not None:
-            heading_style_id = sorted(heading_ids)[0] if heading_ids else None
-            _insert_sections_after(
+            anchor_para = parent
+
+        if anchor_para in top_level:
+            body_slots = [p for p in paragraphs if p in top_level and p is not title_para and p is not meta_para]
+            body_template = next(
+                (p for p in body_slots if p.get("styleIDRef", "0") == body_style_id),
+                body_slots[0] if body_slots else title_para,
+            )
+            for paragraph in top_level - {title_para, meta_para}:
+                if any(t.text for t in paragraph.findall(f"{qn('run')}/{qn('t')}")):
+                    _normalize_paragraph(paragraph, "")
+            heading_paragraphs = _insert_sections_after(
                 index,
                 anchor_para,
                 [(toc[k], _body_at(k)) for k in range(len(toc))],
                 body_template,
-                heading_style_id,
+                min(heading_ids, default=None),
             )
 
     last_section_anchor: ET.Element | None = None
@@ -191,6 +189,7 @@ def apply_smart_replacements(
 
         # Replace heading text with TOC entry
         _normalize_paragraph(sec['heading_p'], section_name)
+        heading_paragraphs.append(sec['heading_p'])
 
         # Pull AI body text by INDEX — toc[i] and items[i] come from the same
         # ordered list (run() derives toc from section_items), so the binding
@@ -262,10 +261,9 @@ def apply_smart_replacements(
                 body_template = _clone_paragraph_for_text(last_sec['heading_p'], "")
                 body_template.set("styleIDRef", body_style_id)
         if parent is not None and body_template is not None:
-            heading_style_id = sorted(heading_ids)[0] if heading_ids else None
-            _insert_sections_after(
-                index, anchor_para, remaining, body_template, heading_style_id
-            )
+            heading_paragraphs.extend(_insert_sections_after(
+                index, anchor_para, remaining, body_template, min(heading_ids, default=None),
+            ))
 
     # ── P0 FIX + INV-2 ──────────────────────────────────────────────────────
     # AI 가 매핑하지 않은 섹션(toc 길이 초과 범위)은 heading 과 body 를 모두 비운다.
@@ -281,4 +279,4 @@ def apply_smart_replacements(
         for body_p in sec['body_ps']:
             _normalize_paragraph(body_p, "")
 
-    tree.write(section_path, encoding="utf-8", xml_declaration=True)
+    return {item["id"]: heading for item, heading in zip(items, heading_paragraphs) if "id" in item}

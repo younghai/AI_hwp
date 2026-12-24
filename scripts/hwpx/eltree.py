@@ -13,9 +13,9 @@ class ParentIndex:
     hand-copied at every insertion site in apply_smart_replacements.
     """
 
-    def __init__(self, root: ET.Element) -> None:
+    def __init__(self, *roots: ET.Element) -> None:
         self._parent: dict[ET.Element, ET.Element] = {
-            child: parent for parent in root.iter() for child in parent
+            child: parent for root in roots for parent in root.iter() for child in parent
         }
 
     def parent_of(self, el: ET.Element) -> ET.Element | None:

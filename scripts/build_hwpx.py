@@ -34,6 +34,7 @@ from hwpx.fields import (
     _normalize_field_label,
 )
 from hwpx.io import SectionsParseError, load_doc_fields, load_sections_body
+from hwpx.editable_tables import TableVerificationError, verify_saved_tables
 from hwpx.diagrams import (
     _cairosvg_available,
     _diagram_png_bytes,
@@ -43,7 +44,7 @@ from hwpx.diagrams import (
 from hwpx.sections import apply_smart_replacements, detect_heading_style_ids
 from hwpx.template_sections import (
     TemplateSectionLayoutError,
-    assert_supported_section_layout,
+    load_template_sections,
 )
 
 
@@ -72,14 +73,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--sections-json", help="JSON file with AI-generated sections [{heading, body}, ...]")
     parser.add_argument("--doc-fields", help="JSON file with resolved docFields [{key, label, value}, ...] for label/value table cells")
     parser.add_argument("--doc-date", help="Document date (YYYY.MM.DD). Defaults to today; pass a fixed value for deterministic output/tests.")
-    parser.add_argument("--report-json", help="Optional path to write a diagram-embedding report (requested/embedded/skipped) as JSON.")
+    parser.add_argument("--report-json", help="Optional path to write diagram and form-field results as JSON.")
     return parser.parse_args()
 
 
 def normalize_toc(raw_toc: str | None, template_name: str) -> list[str]:
     """Return TOC items in the same order provided by the caller.
     - Preserves AI's exact section count (no padding with 추가 섹션 N).
-    - Template sections beyond len(toc) keep their original content.
     - Falls back to the template's default TOC only when raw_toc is empty.
     """
     if raw_toc:
@@ -150,22 +150,35 @@ def run() -> Path:
     with tempfile.TemporaryDirectory(prefix="hwpx-build-") as temp_dir:
         working_dir = Path(temp_dir)
         unpack_hwpx(template_path, working_dir)
-        assert_supported_section_layout(working_dir)
-
-        apply_smart_replacements(working_dir, title, toc, source_document, section_items, doc_date=args.doc_date, doc_fields=doc_fields)
+        section_trees = load_template_sections(working_dir)
+        section_roots = [tree.getroot() for _, tree in section_trees]
+        field_warnings: list[dict] = []
+        headings_by_id = apply_smart_replacements(
+            working_dir, section_roots, title, toc, source_document, section_items,
+            doc_date=args.doc_date, doc_fields=doc_fields, field_warnings=field_warnings,
+        )
         diagram_report = {
             "requestedCount": 0, "embeddedCount": 0,
             "cairosvgAvailable": False, "embedded": [], "skipped": [],
         }
+        expected_tables = {}
         if diagrams:
-            headings_by_id = {
-                item["id"]: item["heading"] for item in (section_items or []) if item.get("id")
-            }
-            diagram_report = embed_diagrams(working_dir, diagrams, section_headings_by_id=headings_by_id)
+            diagram_report = embed_diagrams(working_dir, section_roots, diagrams, headings_by_id, expected_tables)
+        diagram_report["fieldWarnings"] = field_warnings
+        for section_path, tree in section_trees:
+            tree.write(section_path, encoding="utf-8", xml_declaration=True)
         update_preview(working_dir / "Preview" / "PrvText.txt", title, toc, source_document, section_items)
         update_metadata(working_dir / "Contents" / "content.hpf", title)
 
-        pack_hwpx(working_dir, output)
+        if expected_tables:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=output.parent, prefix=".verify-") as staging:
+                staged = Path(staging) / "document.hwpx"
+                pack_hwpx(working_dir, staged)
+                verify_saved_tables(staged, [p.relative_to(working_dir).as_posix() for p, _ in section_trees], expected_tables)
+                staged.replace(output)
+        else:
+            pack_hwpx(working_dir, output)
 
     # Diagram embed report (review D2) — the Node caller reads this to show
     # "N/M개 반영" and warn on silent drops. Written after packing so a partial
@@ -201,6 +214,9 @@ def main() -> None:
     except SectionsParseError as exc:
         _emit_error("SECTIONS_PARSE_ERROR", str(exc))
         sys.exit(2)
+    except TableVerificationError as exc:
+        _emit_error("TABLE_VERIFICATION_FAILED", str(exc))
+        sys.exit(1)
     except TemplateSectionLayoutError as exc:
         _emit_error("UNSUPPORTED_SECTION_LAYOUT", str(exc))
         sys.exit(2)

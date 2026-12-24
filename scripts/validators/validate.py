@@ -21,8 +21,12 @@ import sys
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
+_SCRIPTS_DIR = os.path.dirname(_THIS_DIR)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
 
 from container import validate_container  # noqa: E402
+from content import validate_content  # noqa: E402
 from structure import validate_structure  # noqa: E402
 from report import ValidationReport        # noqa: E402
 
@@ -41,6 +45,8 @@ def main() -> int:
     total = ValidationReport()
     total.extend(validate_container(args.path))
     total.extend(validate_structure(args.path))
+    if total.ok:
+        total.extend(validate_content(args.path))
 
     if args.format == "json":
         print(total.to_json())

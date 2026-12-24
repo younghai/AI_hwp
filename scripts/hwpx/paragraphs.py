@@ -55,29 +55,25 @@ def _normalize_paragraph(p: ET.Element, text: str) -> None:
         return
 
     text_runs = [r for r in runs if _is_text_only_run(r)]
-    if not text_runs:
-        # 텍스트 전용 run 이 없는 문단(그림 등 혼합 run 뿐). 쓰기는 소실되고,
-        # 비우기 실패는 placeholder 누수로 이어질 수 있어 관찰 가능하게 남긴다 (INV-5).
+    if not text_runs and text:
         logging.warning("normalize_paragraph: no text-only run — cannot apply (text=%r)", text[:40])
         return
+    for run in runs:
+        if run not in text_runs:
+            for fragment in run.findall(qn("t", HP)):
+                fragment.clear()
 
-    first_run = text_runs[0]
-    t = first_run.find(qn("t", HP))
-    if t is None:
-        t = ET.SubElement(first_run, qn("t", HP))
-    t.text = text
-
-    # Remove other text-bearing children inside first run
-    for child in list(first_run):
-        if child is t:
-            continue
-        local = child.tag.split('}')[-1]
-        if local in ('t', 'lineBreak', 'tab', 'fwSpace', 'nbSpace'):
-            first_run.remove(child)
-
-    # Remove all other text-only runs in this paragraph
-    for extra in text_runs[1:]:
-        p.remove(extra)
+    if text_runs:
+        first_run = text_runs[0]
+        t = first_run.find(qn("t", HP))
+        if t is None:
+            t = ET.SubElement(first_run, qn("t", HP))
+        t.text = text
+        for child in list(first_run):
+            if child is not t:
+                first_run.remove(child)
+        for extra in text_runs[1:]:
+            p.remove(extra)
 
     # Reset linesegarray so HWPX renderer reflows the new text width
     lineseg_array = p.find(qn("linesegarray", HP))
@@ -110,8 +106,13 @@ def _split_body_sentences(body_text: str) -> list[str]:
 
 
 def _clone_paragraph_for_text(template_p: ET.Element, text: str) -> ET.Element:
-    """Deep-copy a paragraph element and normalize it with the given text."""
+    """Copy paragraph formatting without duplicating section controls or objects."""
     from copy import deepcopy
     clone = deepcopy(template_p)
+    for run in clone.findall(qn("run", HP)):
+        if not _is_text_only_run(run):
+            clone.remove(run)
+    clone.set("pageBreak", "0")
+    clone.set("columnBreak", "0")
     _normalize_paragraph(clone, text)
     return clone

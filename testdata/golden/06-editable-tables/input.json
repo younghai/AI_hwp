@@ -1,0 +1,69 @@
+{
+  "name": "06-editable-tables",
+  "description": "같은 섹션에 들어간 비교표와 일정표를 HWPX 본문에서 셀 단위로 확인합니다.",
+  "request": {
+    "title": "제출용 검토 보고서",
+    "toc": ["도입 계획"],
+    "sections": [{ "id": "plan", "heading": "도입 계획", "body": "GOLDEN_06_BODY 도입 계획을 검토합니다." }],
+    "diagrams": [
+      {
+        "type": "comparison",
+        "title": "GOLDEN_06_COMPARE 처리 방식",
+        "afterSectionId": "plan",
+        "data": [
+          {"label": "검토 소요시간", "a": "7일", "b": "3일", "header_a": "도입 전", "header_b": "도입 후"},
+          {"label": "자료 입력", "a": "수기", "b": "가져오기"},
+          {"label": "양식 배포", "a": "메일", "b": "포털"},
+          {"label": "일정 안내", "a": "유선", "b": "알림"},
+          {"label": "문서 승인", "a": "대면", "b": "전자결재"},
+          {"label": "결과 전달", "a": "우편", "b": "다운로드"},
+          {"label": "최종 보관", "a": "서고", "b": "전자 보관"}
+        ]
+      },
+      {
+        "type": "timeline",
+        "title": "GOLDEN_06_SCHEDULE 추진 일정",
+        "afterSectionId": "plan",
+        "data": [
+          {"date": "12월 10일", "label": "자료 검토"},
+          {"date": "12월 11일", "label": "대상 확인"},
+          {"date": "12월 12일", "label": "예산 산정"},
+          {"date": "12월 14일", "label": "초안 작성"},
+          {"date": "12월 15일", "label": "양식 확인"},
+          {"date": "12월 17일", "label": "내용 수정"},
+          {"date": "12월 19일", "label": "인쇄 검토"},
+          {"date": "12월 21일", "label": "최종 확인 & 승인"}
+        ]
+      }
+    ],
+    "sourceMode": "hwpx-template",
+    "templateRelPath": "templates/gonmun.hwpx"
+  },
+  "expected": {
+    "markers_present": ["GOLDEN_06_BODY", "GOLDEN_06_COMPARE", "GOLDEN_06_SCHEDULE"],
+    "validation_error_count_max": 0,
+    "native_tables": [
+      [
+        ["항목", "도입 전", "도입 후"],
+        ["검토 소요시간", "7일", "3일"],
+        ["자료 입력", "수기", "가져오기"],
+        ["양식 배포", "메일", "포털"],
+        ["일정 안내", "유선", "알림"],
+        ["문서 승인", "대면", "전자결재"],
+        ["결과 전달", "우편", "다운로드"],
+        ["최종 보관", "서고", "전자 보관"]
+      ],
+      [
+        ["일정", "항목"],
+        ["12월 10일", "자료 검토"],
+        ["12월 11일", "대상 확인"],
+        ["12월 12일", "예산 산정"],
+        ["12월 14일", "초안 작성"],
+        ["12월 15일", "양식 확인"],
+        ["12월 17일", "내용 수정"],
+        ["12월 19일", "인쇄 검토"],
+        ["12월 21일", "최종 확인 & 승인"]
+      ]
+    ]
+  }
+}
