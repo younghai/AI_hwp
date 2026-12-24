@@ -15,8 +15,8 @@ importers:
   client:
     dependencies:
       '@rhwp/core':
-        specifier: 0.8.6
-        version: 0.8.6
+        specifier: 0.9.1
+        version: 0.9.1
       jspdf:
         specifier: ^4.2.1
         version: 4.2.1
@@ -63,6 +63,9 @@ importers:
 
   server:
     dependencies:
+      '@rhwp/core':
+        specifier: 0.9.1
+        version: 0.9.1
       cookie-parser:
         specifier: ^1.4.7
         version: 1.4.7
@@ -442,8 +445,8 @@ packages:
   '@pinojs/redact@0.4.0':
     resolution: {integrity: sha512-k2ENnmBugE/rzQfEcdWHcCY+/FM3VLzH9cYEsbdsoqrvzAKRhUZeRNhAZvB8OitQJ1TBed3yqWtdjzS6wJKBwg==}
 
-  '@rhwp/core@0.8.6':
-    resolution: {integrity: sha512-ZMO2QMHbR4v7t86feMWiRJ4QozjjqHDGv4PyzTT4LyMuX1LeUpmQaOHrGLQpbYMJV0IWCYjVRewKqkXx+w16XQ==}
+  '@rhwp/core@0.9.1':
+    resolution: {integrity: sha512-jMLOubFHp5MocnbyYNoPwcUDAIqzF47hBv420i0prnN4+hk0iX/f4RPv0NotDOtQcANaFjJe8/mo64aQsZ73XA==}
 
   '@rolldown/pluginutils@1.0.0-beta.27':
     resolution: {integrity: sha512-+d0F4MKMCbeVUJwG96uQ4SgAznZNSq93I3V+9NHA4OpvqG8mRCpGdKmK8l/dl02h2CCDHwW2FqilnTyDcAnqjA==}
@@ -2634,7 +2637,7 @@ snapshots:
 
   '@pinojs/redact@0.4.0': {}
 
-  '@rhwp/core@0.8.6': {}
+  '@rhwp/core@0.9.1': {}
 
   '@rolldown/pluginutils@1.0.0-beta.27': {}
 

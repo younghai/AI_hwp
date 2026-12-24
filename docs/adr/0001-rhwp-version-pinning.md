@@ -1,11 +1,11 @@
 # ADR 0001: `@rhwp/core` 버전 pin
 
-**Status**: Accepted — 2026-04-20 · **Updated 2026-09-25 (현재 pin `0.8.6`)**
-**Context**: `client/package.json`
+**Status**: Accepted — 2026-04-20 · **Updated 2026-12-04 (현재 pin `0.9.1`)**
+**Context**: `client/package.json`, `server/package.json`
 
 ## Decision
 
-`@rhwp/core` 는 **exact pin** (caret `^` 금지). **현재 pin: `0.8.6`** (client/package.json 이 정본).
+클라이언트와 서버의 `@rhwp/core`는 같은 버전으로 **exact pin** 한다. 현재 고정 버전은 `0.9.1`이다.
 아래 Rationale의 0.7.2/0.7.3 은 이 결정을 낳은 최초 사고 기록이며, 현재 버전이 아니다.
 
 ## Rationale
@@ -25,14 +25,14 @@ rhwp.js 글루와 WASM 바이너리 바인딩 해시 (0.7.3) 는 일치했지만
 
 - **보수적 업그레이드**: 새 릴리즈가 나와도 자동 반영 안 됨. 의도적 업그레이드만 허용
 - **업그레이드 절차**: ADR 새 버전 번호 기록 + 이 ADR 업데이트 + `tools/smoke-test.sh` full pass 확인 후 머지
-- **trade-off**: 0.7.3+ 의 새 기능 (예: `exportHwpx`, 고급 렌더 품질) 은 포기. 현재는 `pageCount()` + `renderPageSvg()` 만 쓰므로 0.7.2 로 충분
+- 브라우저는 `pageCount()`와 `renderPageSvg()`로 미리보기를 만들고, 서버의 rhwp 변환 워커는 `exportHwp()`와 `exportHwpx()`로 문서를 저장한다.
 
 ## Upgrade Checklist (향후 시도 시)
 
-1. `npm install @rhwp/core@<new>` 를 임시 브랜치에서
+1. 클라이언트와 서버의 `package.json`에 같은 버전을 정확히 지정하고 `pnpm install`로 lockfile을 갱신한다.
 2. `tools/smoke-test.sh` PASS 확인
 3. 브라우저 수동 테스트: 파일 업로드 → 미리보기 → AI 생성 → 다운로드 → 한컴에서 열기
-4. 성공 시 `package.json` 에 exact pin + 이 ADR 업데이트
+4. 이 ADR에 변경 버전과 검증 결과를 기록한다.
 5. `docs/lessons-learned.md` 에 경험 기록
 
 ## Update Log
@@ -42,3 +42,8 @@ rhwp.js 글루와 WASM 바이너리 바인딩 해시 (0.7.3) 는 일치했지만
   - 호환성: 사용 API(`default` init, `new HwpDocument(Uint8Array)`, `pageCount()`, `renderPageSvg()`, `free()`) 시그니처 동일. 업스트림 CHANGELOG 0.7.18~0.8.6 전 구간 "공개 API 하위 호환 유지", 0.8.x 신규 API는 추가형(opt-in). wasm-bindgen 호스트 import 추가분은 `getRandomValues`·`putImageData`·`setTransform`(표준 브라우저 API)뿐 — 0.7.3 사고 같은 커스텀 전역 요구 없음.
   - 검증: 클라 테스트 91/91 · 서버 122/122 · lint 0 error · `vite build` 통과(번들 wasm = 설치본 byte-identical), `tools/smoke-test.sh` 6/6 PASS, 브라우저 실측(샘플 HWPX 2p 파싱·미리보기 → 데모 초안 5섹션 → HWPX 빌드 → 생성본 3p 미리보기, 미리보기 fetch 바이트 = 디스크 파일 SHA-256 일치, 마커 7/7, HWP 83p 업로드 파싱, PDF 내보내기 3p — 전 페이지 `renderPageSvg`→jsPDF, 유효 PDF, 콘솔 에러 0). 한컴에서 열기는 미실시(이 Mac에 한컴오피스 미설치) — rhwp는 다운로드 바이트를 만들지 않음(HWPX=Python 빌더, HWP=hwpConverter).
   - 동작 차이: `rhwp_bg.wasm` 5.9MB → 9.9MB. 조판 개선으로 84쪽 HWP 샘플이 83쪽으로 계산됨. 장식 기호(`❍`)와 PUA 문자(`U+F02B1`류)는 SVG 텍스트에서 빠지고 `·`·번호가 실제 글리프로 복원 — AI 원문 컨텍스트가 오히려 깨끗해짐.
+- **2026-11-12**: 클라이언트와 서버의 `@rhwp/core`를 `0.8.6` → `0.9.0`으로 고정하고 npm 배포 무결성 값을 lockfile에 반영했다. [rhwp 0.9.0 릴리스 노트](https://github.com/edwardkim/rhwp/releases/tag/v0.9.0)
+- **2026-12-04**: 클라이언트와 서버의 `@rhwp/core`를 `0.9.0` → `0.9.1`로 고정했다. npm 배포 패키지의 SHA-512와 `pnpm-lock.yaml`의 무결성 값이 일치한다. [rhwp 0.9.1 릴리스 노트](https://github.com/edwardkim/rhwp/releases/tag/v0.9.1)
+  - 검증에서 클라이언트 95건, 서버 82건, Python 51건과 프로덕션 빌드가 통과했다. 설치한 WASM과 빌드된 WASM의 SHA-256이 일치했다.
+  - 골든 문서 5종을 서버 서비스에서 생성해 내용 검사를 통과했다. 각 HWPX를 Java 없이 HWP로 변환하고 두 형식을 WASM으로 다시 열어 모든 페이지의 SVG와 검증 문구를 확인했다. 로컬 포트 바인딩 제한으로 HTTP 테스트 일부와 브라우저 전체 흐름은 검증하지 못했다.
+  - `rhwp_bg.wasm`의 원본 크기는 0.9.0의 26.8 MB에서 0.9.1의 27.9 MB로 늘었다.

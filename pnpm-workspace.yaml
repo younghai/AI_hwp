@@ -1,3 +1,5 @@
 packages:
   - client
   - server
+enableGlobalVirtualStore: true
+packageImportMethod: clone-or-copy
