@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # CI는 개발자 컴퓨터의 pnpm 설정과 분리된 저장소를 사용한다.
+      - name: Use runner-local pnpm store
+        run: echo "store-dir=$HOME/.pnpm-store" > .npmrc
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.32.1
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Show installed rhwp versions
+        run: pnpm -r list @rhwp/core --depth 0
+
+      - name: Install Python dev dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint client (catches undefined refs — the ErrorBoundary-class bug)
+        run: pnpm -C client lint
+
+      - name: Client unit tests
+        run: pnpm -C client test
+
+      - name: Server unit tests
+        run: pnpm -C server test
+        env:
+          NODE_ENV: test
+
+      - name: Client production build
+        run: pnpm -C client build
+
+      - name: Server module syntax
+        run: |
+          cd server
+          for f in index.js lib/*.js services/*.js routes/*.js; do node --check "$f"; done
+
+      - name: Python syntax
+        run: python -m py_compile scripts/build_hwpx.py scripts/diagram_templates.py
+
+      - name: Python regression suite (R5/R6/NFC/escape/atomic-write)
+        run: python -m pytest scripts/tests -q
+
+      - name: Isolated golden document quality and file preservation
+        run: bash scripts/run-golden-isolated.sh
+
+      # 빌드된 SPA 를 격리 서버로 띄워 실제 브라우저에서 한 번 돈다: rhwp WASM 로딩,
+      # CSP, 생성본 렌더, "미리보기 == 다운로드" 바이트 일치 (CLAUDE.md R1~R3).
+      - name: Install Chromium for the browser smoke test
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Browser smoke (upload → draft → build → preview equals download)
+        run: pnpm exec playwright test

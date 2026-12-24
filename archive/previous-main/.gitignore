@@ -1,0 +1,24 @@
+.DS_Store
+.omx/
+.omc/
+__pycache__/
+*.pyc
+
+generated/
+runtime/
+unpacked/
+
+edited.hwpx
+result.hwpx
+document.hwpx
+
+# Secrets
+.env
+.env.*
+*.env
+
+# Dependencies
+node_modules/
+
+# polaris_dvc external clone (built via v3/scripts/setup-polaris-dvc.sh)
+polaris_dvc/

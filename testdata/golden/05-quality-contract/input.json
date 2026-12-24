@@ -1,0 +1,22 @@
+{
+  "name": "05-quality-contract",
+  "description": "날짜·금액 보존, 중복 문장, 원본 안내문 누출을 결정적으로 검사한다.",
+  "request": {
+    "title": "GOLDEN_05_TITLE",
+    "toc": ["계약 검토"],
+    "sections": [
+      {"heading": "계약 검토", "body": "2024.06.17 기준 계약금은 1,250,000원입니다. 검토 결과를 2024.07.05까지 제출합니다."}
+    ],
+    "diagrams": [],
+    "sourceMode": "hwpx-template",
+    "templateRelPath": "templates/gonmun.hwpx"
+  },
+  "expected": {
+    "markers_present": ["GOLDEN_05_TITLE"],
+    "dates_present": ["2024.06.17", "2024.07.05"],
+    "numbers_present": ["1,250,000원"],
+    "sentences_exactly_once": ["2024.06.17 기준 계약금은 1,250,000원입니다.", "검토 결과를 2024.07.05까지 제출합니다."],
+    "template_leaks_forbidden": ["수요조사 : 00억원", "시스템개발 : 00억원", "OO부서의 협력", "환율 문제"],
+    "validation_error_count_max": 0
+  }
+}

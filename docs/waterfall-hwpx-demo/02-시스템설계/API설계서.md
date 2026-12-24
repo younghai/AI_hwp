@@ -2,10 +2,10 @@
 
 | 항목 | 내용 |
 |------|------|
-| **프로젝트명** | HWP/HWPX AI 문서 생성 데모 서비스 (v2) |
-| **문서 버전** | v1.3 |
+| **프로젝트명** | HWP/HWPX AI 문서 생성 데모 서비스 (v4) |
+| **문서 버전** | v1.4 |
 | **작성일** | 2026-04-20 |
-| **최종 수정일** | 2026-04-22 |
+| **최종 수정일** | 2026-04-25 |
 | **작성자** | 개발팀 |
 | **문서 상태** | 승인됨 |
 
@@ -16,7 +16,7 @@
 ### 1.1 API 스타일
 
 - **RESTful HTTP API**
-- **Base URL**: `http://127.0.0.1:8788`
+- **Base URL**: `http://127.0.0.1:8792`
 - **Content-Type**: `application/json` (파일 업로드 제외)
 - **CORS**: `CLIENT_ORIGIN`에서만 허용
 
@@ -309,37 +309,44 @@
 
 ---
 
-### 2.5 OAuth 인증
+### 2.5 샘플 문서 (신규)
 
-#### GET /auth/:provider
+> `server/routes/samples.js` 라우터. `createAuthRouter`는 v4에서 마운트되지 않는다.
 
-**설명**: OAuth 2.0 인증 시작
+#### GET /api/samples
+
+**설명**: 샘플 문서 목록 조회
+
+**Response**:
+```json
+{
+  "samples": [
+    {
+      "id": "gonmun-basic",
+      "label": "공문서 기본 양식",
+      "description": "표준 공문서 형식의 HWPX 기본 양식",
+      "downloadUrl": "/api/samples/gonmun-basic/file"
+    }
+  ]
+}
+```
+
+**Status Codes**: 200 OK
+
+---
+
+#### GET /api/samples/:id/file
+
+**설명**: 샘플 HWPX 파일 다운로드
 
 **Path Parameters**:
 | 파라미터 | 설명 |
 |----------|------|
-| `provider` | `openai`, `kimi` 등 |
+| `id` | 샘플 ID (예: `gonmun-basic`) |
 
-**Query Parameters**:
-| 파라미터 | 설명 |
-|----------|------|
-| `redirect` | 인증 후 리다이렉트할 클라이언트 경로 |
+**Response**: `application/octet-stream` (HWPX 파일)
 
-**Response**: 302 Redirect to Provider Authorization URL
-
----
-
-#### GET /auth/:provider/callback
-
-**설명**: OAuth 2.0 콜백 처리
-
-**Query Parameters**:
-| 파라미터 | 설명 |
-|----------|------|
-| `code` | Authorization Code |
-| `state` | CSRF 방지 상태값 |
-
-**Response**: 302 Redirect to `CLIENT_ORIGIN` with `?auth=success` or `?auth=error`
+**Status Codes**: 200 OK, 404 Not Found
 
 ---
 
@@ -367,7 +374,7 @@
 
 **환경 변수**:
 - `GOOGLE_CLIENT_ID` (필수)
-- `OAUTH_REDIRECT_BASE` (선택, 기본 `http://127.0.0.1:8788`)
+- `OAUTH_REDIRECT_BASE` (선택, 기본 `http://127.0.0.1:8792`)
 
 ---
 
@@ -436,7 +443,9 @@
 
 ## 4. API 버저닝
 
-현재 v2 데모는 버저닝 없이 단일 엔드포인트 세트로 운영된다. 향후 SaaS 전환 시 `/api/v1/` prefix를 도입할 것을 권장한다.
+현재 v4 데모는 버저닝 없이 단일 엔드포인트 세트로 운영된다. 향후 SaaS 전환 시 `/api/v1/` prefix를 도입할 것을 권장한다.
+
+**v4 인증 라우터 참고**: `createAuthRouter` (OpenAI/Kimi OAuth)는 v4에서 마운트되지 않으며, `googleAuthRouter`만 사용된다.
 
 
 ---
@@ -449,3 +458,4 @@
 | v1.1 | 2026-04-21 | 개발팀 | Google OAuth 엔드포인트 추가 (`/auth/google`, `/auth/google/callback`, `/api/me`, `/api/logout`) |
 | v1.2 | 2026-04-21 | 개발팀 | 인증 방식에 메모리 세션 + cookie-parser 반영 |
 | v1.3 | 2026-04-22 | 개발팀 | Mock 로그인 폭백, CORS credentials, dual-port 배포 반영 |
+| v1.4 | 2026-04-25 | 개발팀 | 샘플 문서 API 추가, `createAuthRouter` 미사용 명시, package 이름/의존성 반영 |
