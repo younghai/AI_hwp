@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import xml.etree.ElementTree as ET
 from collections import Counter
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -47,6 +48,81 @@ def detect_heading_style_ids(header_xml: Path) -> frozenset[str]:
     except Exception as exc:
         logging.warning("detect_heading_style_ids failed: %s", exc)
         return frozenset()
+
+
+@dataclass
+class TemplateLayout:
+    """양식 문단을 역할별로 분류한 결과. 빌더(apply_smart_replacements)와 양식 구조
+    분석(scripts/template_outline.py)이 같은 분류를 쓴다 — 사용자·AI에게 보여 주는
+    구조와 실제로 채워지는 자리가 어긋나지 않게 하는 단일 출처."""
+
+    paragraphs: list[ET.Element]      # 직접 텍스트가 있는 문단 (문서 순서)
+    top_level: set[ET.Element]        # 구역 바로 아래 문단
+    title_para: ET.Element | None
+    meta_para: ET.Element | None
+    sections: list[dict]              # [{'heading_p', 'body_ps'}]
+    body_style_id: str
+
+
+def classify_template(
+    section_roots: list[ET.Element],
+    heading_ids: frozenset[str],
+    consumed_paras: set[ET.Element] | None = None,
+) -> TemplateLayout:
+    """직접 텍스트가 있는 문단을 제목 / 메타 / 섹션 제목 / 섹션 본문으로 나눈다.
+
+    - 첫 문단이 제목, 그다음 "<" 로 시작하는 문단이 메타(원본문서 표기).
+    - styleIDRef 가 heading_ids 에 속하면 섹션 제목, 그 뒤 문단들이 그 섹션의 본문.
+    - 머리말·꼬리말·각주와 consumed_paras(항목/값 칸으로 이미 쓴 문단)는 제외.
+    - 표를 감싼 래퍼 문단은 직접 텍스트가 없어 대상이 아니다.
+    """
+    consumed = set(consumed_paras or ())
+    for root in section_roots:
+        for tag in ("header", "footer", "footNote", "endNote"):
+            for control in root.iter(qn(tag)):
+                consumed.update(control.iter(qn("p")))
+    paragraphs = [
+        p for root in section_roots for p in root.iter(f"{{{HP}}}p")
+        if p not in consumed and _paragraph_has_direct_text(p)
+    ]
+    top_level = {p for root in section_roots for p in root.findall(f"{{{HP}}}p")}
+
+    title_para: ET.Element | None = None
+    meta_para: ET.Element | None = None
+    sections: list[dict] = []
+    current: dict | None = None
+
+    for p in paragraphs:
+        style_id = p.get("styleIDRef", "0")
+        text_first = _direct_text_first(p)
+
+        if title_para is None:
+            title_para = p
+            continue
+        if meta_para is None and current is None and text_first.startswith("<"):
+            meta_para = p
+            continue
+        if style_id in heading_ids:
+            if current is not None:
+                sections.append(current)
+            current = {'heading_p': p, 'body_ps': []}
+            continue
+        if current is not None:
+            current['body_ps'].append(p)
+
+    if current is not None:
+        sections.append(current)
+
+    non_heading_style_counts: Counter[str] = Counter()
+    for p in paragraphs:
+        style_id = p.get("styleIDRef", "0")
+        if style_id not in heading_ids:
+            non_heading_style_counts[style_id] += 1
+    body_style_id = "0"
+    if non_heading_style_counts:
+        body_style_id = sorted(non_heading_style_counts.items(), key=lambda item: (-item[1], item[0]))[0][0]
+
+    return TemplateLayout(paragraphs, top_level, title_para, meta_para, sections, body_style_id)
 
 
 def _insert_sections_after(
@@ -96,53 +172,15 @@ def apply_smart_replacements(
 
     index = ParentIndex(*section_roots)
     consumed_paras = _apply_label_value_fields(section_roots, doc_fields, field_warnings)
-    for root in section_roots:
-        for tag in ("header", "footer", "footNote", "endNote"):
-            for control in root.iter(qn(tag)):
-                consumed_paras.update(control.iter(qn("p")))
-    paragraphs = [
-        p for root in section_roots for p in root.iter(f"{{{HP}}}p")
-        if p not in consumed_paras and _paragraph_has_direct_text(p)
-    ]
-    top_level = {p for root in section_roots for p in root.findall(f"{{{HP}}}p")}
 
-    # Pass 1: classify each paragraph
-    # Skip wrapper paragraphs (whose text lives inside nested tables) by
-    # requiring a direct text-only run with non-empty text.
-    title_para: ET.Element | None = None
-    meta_para: ET.Element | None = None
-    sections: list[dict] = []  # [{'heading_p', 'body_ps'}]
-    current: dict | None = None
-
-    for p in paragraphs:
-        style_id = p.get("styleIDRef", "0")
-        text_first = _direct_text_first(p)
-
-        if title_para is None:
-            title_para = p
-            continue
-        if meta_para is None and current is None and text_first.startswith("<"):
-            meta_para = p
-            continue
-        if style_id in heading_ids:
-            if current is not None:
-                sections.append(current)
-            current = {'heading_p': p, 'body_ps': []}
-            continue
-        if current is not None:
-            current['body_ps'].append(p)
-
-    if current is not None:
-        sections.append(current)
-
-    non_heading_style_counts: Counter[str] = Counter()
-    for p in paragraphs:
-        style_id = p.get("styleIDRef", "0")
-        if style_id not in heading_ids:
-            non_heading_style_counts[style_id] += 1
-    body_style_id = "0"
-    if non_heading_style_counts:
-        body_style_id = sorted(non_heading_style_counts.items(), key=lambda item: (-item[1], item[0]))[0][0]
+    # Pass 1: classify each paragraph (shared with scripts/template_outline.py)
+    layout = classify_template(section_roots, heading_ids, consumed_paras)
+    paragraphs = layout.paragraphs
+    top_level = layout.top_level
+    title_para = layout.title_para
+    meta_para = layout.meta_para
+    sections = layout.sections
+    body_style_id = layout.body_style_id
 
     # Pass 2: replace
     if title_para is not None:

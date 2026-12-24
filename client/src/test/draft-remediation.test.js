@@ -130,6 +130,52 @@ describe('useDraft output revision guards', () => {
     expect(result.current.exportState.diagramReport).toEqual({ requestedCount: 2, embeddedCount: 1 })
   })
 
+  it('sends the normalized template outline with generation requests', async () => {
+    const responseDraft = { title: 'Generated', sections: [{ heading: '개요', body: '본문.' }] }
+    const fetchMock = vi.fn(async () => new Response(
+      `event: result\ndata: ${JSON.stringify({ draft: responseDraft })}\n\n`
+    ))
+    vi.stubGlobal('fetch', fetchMock)
+    const { result } = renderHook(() => useDraft({ setParseStatus: vi.fn(), onDraftInvalidated: vi.fn() }))
+    const outlineInsight = {
+      ...sourceInsight,
+      templateOutline: {
+        mode: 'sections',
+        title: '원본\n제목',
+        sections: [
+          { heading: '개요', bodySlots: 2 },
+          { heading: '예산', bodySlots: 999 }
+        ]
+      }
+    }
+
+    await act(async () => {
+      await result.current.generateDraft({
+        sourceFile,
+        sourceInsight: outlineInsight,
+        docType: 'report',
+        companyName: 'Test',
+        goal: '',
+        notes: '',
+        targetTitle: 'Generated',
+        docFields: {},
+        aiProvider: 'mock',
+        aiModel: 'mock'
+      })
+    })
+
+    const requestBody = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(requestBody.templateBodySlots).toBe(32)
+    expect(requestBody.templateOutline).toEqual({
+      mode: 'sections',
+      title: '원본 제목',
+      sections: [
+        { heading: '개요', bodySlots: 2 },
+        { heading: '예산', bodySlots: 30 }
+      ]
+    })
+  })
+
   it('ignores a streamed generation result after the optimistic draft is edited', async () => {
     const encoder = new TextEncoder()
     let streamController

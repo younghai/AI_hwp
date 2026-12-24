@@ -71,6 +71,27 @@ describe('buildOptimisticDraft', () => {
     expect(ids.every(Boolean)).toBe(true)
     expect(new Set(ids).size).toBe(ids.length)
   })
+
+  it('uses analyzed template headings for the optimistic skeleton', () => {
+    const d = buildOptimisticDraft({
+      sourceInsight: {
+        extractedText: '',
+        fileName: 't.hwpx',
+        templateOutline: {
+          mode: 'sections',
+          sections: [
+            { heading: '개요', bodySlots: 2 },
+            { heading: '예산', bodySlots: 1 }
+          ]
+        }
+      },
+      docType: DOC_TYPES[0],
+      companyName: '테스트사',
+      targetTitle: ''
+    })
+
+    expect(d.sections.map((section) => section.heading)).toEqual(['개요', '예산'])
+  })
 })
 
 describe('useDraft — id 발급점', () => {

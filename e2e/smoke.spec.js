@@ -31,6 +31,8 @@ test('샘플 업로드 → 데모 초안 → 편집 → HWPX 생성 → 미리�
   // 1) 샘플 양식을 불러오면 브라우저의 rhwp(WASM)가 파싱해 첫 페이지를 그린다.
   await page.getByRole('button', { name: /보고서 기본 양식/ }).click()
   await expect(page.locator('.parsed-document-stage svg')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText('채울 섹션 5개')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText('본문 단락 10개 공간')).toBeVisible()
 
   // 2) API 키가 없으므로 데모 제공자로 초안을 만든다 (네트워크 AI 호출 없음).
   const generate = page.getByRole('button', { name: '데모로 초안 생성' })

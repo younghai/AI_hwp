@@ -3,6 +3,7 @@ import { buildOptimisticDraft, triggerDownload, estimateTemplateSlots, withSecti
 import { clearSavedDraft, loadSavedDraft, saveDraft } from '../lib/draftAutosave.js'
 import { phaseLabel, streamGenerateDraft } from '../lib/draftStream.js'
 import { buildExportFormData } from '../lib/exportForm.js'
+import { countOutlineBodySlots, normalizeTemplateOutline } from '../../../shared/templateOutline.js'
 
 const EXPORT_INITIAL = { loading: false, url: '', fileName: '', message: '', validation: null, diagramReport: null }
 
@@ -87,11 +88,17 @@ export function useDraft({ setParseStatus, onDraftInvalidated }) {
     onOptimistic?.()
 
     try {
-      const templateBodySlots = sourceInsight.mode === 'hwpx-template' ? estimateTemplateSlots(sourceInsight.extractedText) : 0
+      const templateOutline = sourceInsight.mode === 'hwpx-template'
+        ? normalizeTemplateOutline(sourceInsight.templateOutline)
+        : null
+      const templateBodySlots = templateOutline
+        ? countOutlineBodySlots(templateOutline)
+        : (sourceInsight.mode === 'hwpx-template' ? estimateTemplateSlots(sourceInsight.extractedText) : 0)
       const body = {
         fileName: sourceInsight.fileName, sourceText: sourceInsight.extractedText,
         docType, companyName, goal, notes, targetTitle, aiProvider,
-        docFields: docFields || {}, model: aiModel, templateBodySlots
+        docFields: docFields || {}, model: aiModel, templateBodySlots,
+        ...(templateOutline ? { templateOutline } : {})
       }
 
       const nextDraft = await streamGenerateDraft(body, controller.signal, (p) => setParseStatus(phaseLabel(p)))

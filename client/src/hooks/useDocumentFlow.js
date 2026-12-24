@@ -98,7 +98,10 @@ export function useDocumentFlow({ rhwp, draftApi, toast, providersInfo, previewP
     rhwp.clearBuiltPreview()
     setStage('analyzing')
     // HC-2: 변환기 가용 시 서버 MD 추출로 표 구조 보존 원문을 채택 (실패=flat 폴백)
-    await rhwp.parseFile(file, { serverExtract: Boolean(providersInfo.markdownExtractAvailable) })
+    await rhwp.parseFile(file, {
+      serverExtract: Boolean(providersInfo.markdownExtractAvailable),
+      serverOutline: true
+    })
     if (generationJobRef.current !== selectionJob) return
     setStage('idle')
     if (!form.targetTitle) {

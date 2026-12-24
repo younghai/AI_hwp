@@ -6,12 +6,12 @@ afterEach(() => {
   cleanup()
 })
 
-function renderControlPanel({ mode, hwpConvertAvailable = false }) {
+function renderControlPanel({ mode, hwpConvertAvailable = false, templateOutline = null }) {
   return render(
     <ControlPanel
       onFileSelect={vi.fn()}
       sourceFile={{ name: mode === 'hwpx-template' ? 'template.hwpx' : 'source.hwp', size: 1024 }}
-      sourceInsight={{ mode, pageCount: 1 }}
+      sourceInsight={{ mode, pageCount: 1, templateOutline }}
       docType="report"
       setDocType={vi.fn()}
       docFields={{}}
@@ -57,6 +57,37 @@ describe('mode banner', () => {
     expect(screen.getByRole('status')).toHaveClass('mode-banner--template')
     expect(screen.getByText('HWP 변환 모드')).toBeInTheDocument()
     expect(screen.getByText(/업로드한 HWP를 HWPX로 변환해 원본 서식·표·이미지를 유지하고 본문만 AI로 채웁니다/)).toBeInTheDocument()
+  })
+
+  it('shows the fillable template sections and their body-space counts', () => {
+    renderControlPanel({
+      mode: 'hwpx-template',
+      templateOutline: {
+        mode: 'sections',
+        title: '원본 제목',
+        sections: [
+          { heading: '개요', bodySlots: 2 },
+          { heading: '실행 일정', bodySlots: 0 }
+        ]
+      }
+    })
+
+    expect(screen.getByText('채울 섹션 2개')).toBeInTheDocument()
+    expect(screen.getByText('본문 단락 2개 공간')).toBeInTheDocument()
+    expect(screen.getByText('개요')).toBeInTheDocument()
+    expect(screen.getByText('본문 2단락')).toBeInTheDocument()
+    expect(screen.getByText('실행 일정')).toBeInTheDocument()
+    expect(screen.getByText('본문 새로 삽입')).toBeInTheDocument()
+  })
+
+  it('explains append mode without inventing template sections', () => {
+    renderControlPanel({
+      mode: 'hwpx-template',
+      templateOutline: { mode: 'append', title: '원본 제목', sections: [] }
+    })
+
+    expect(screen.getByText('새 섹션 추가 방식')).toBeInTheDocument()
+    expect(screen.getByText(/제목 아래에 AI 섹션을 새로 넣습니다/)).toBeInTheDocument()
   })
 
   it('offers HWPX upload when HWP conversion is unavailable', () => {

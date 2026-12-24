@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderHook, act, waitFor } from '@testing-library/react'
 
-const { renderPageSvg, fetchServerExtract } = vi.hoisted(() => ({
+const { renderPageSvg, fetchServerExtract, fetchTemplateOutline } = vi.hoisted(() => ({
   renderPageSvg: vi.fn((page) => `<svg><text>page-${page}</text></svg>`),
-  fetchServerExtract: vi.fn()
+  fetchServerExtract: vi.fn(),
+  fetchTemplateOutline: vi.fn()
 }))
 
 vi.mock('@rhwp/core', () => ({
@@ -25,6 +26,8 @@ vi.mock('../lib/extractText.js', () => ({
   fetchServerExtract
 }))
 
+vi.mock('../lib/templateOutline.js', () => ({ fetchTemplateOutline }))
+
 import { useRhwp } from '../hooks/useRhwp.js'
 import { useDocumentFlow } from '../hooks/useDocumentFlow.js'
 import { useDraft } from '../hooks/useDraft.js'
@@ -33,6 +36,8 @@ describe('useRhwp extraction work', () => {
   beforeEach(() => {
     renderPageSvg.mockClear()
     fetchServerExtract.mockReset()
+    fetchTemplateOutline.mockReset()
+    fetchTemplateOutline.mockResolvedValue(null)
   })
 
   it.each([
@@ -88,6 +93,30 @@ describe('useRhwp extraction work', () => {
       })
       vi.unstubAllGlobals()
     }
+  })
+
+  it('adds a late template outline without delaying file readiness', async () => {
+    let resolveOutline
+    const outline = {
+      mode: 'sections',
+      title: 'OOO 보고서',
+      sections: [{ heading: '개요', bodySlots: 2 }]
+    }
+    fetchTemplateOutline.mockImplementation(() => new Promise((resolve) => { resolveOutline = resolve }))
+    fetchServerExtract.mockResolvedValue(null)
+    const file = { name: 'source.hwpx', arrayBuffer: async () => new Uint8Array([1]).buffer }
+    const { result } = renderHook(() => useRhwp())
+
+    await act(async () => {
+      await result.current.parseFile(file, { serverExtract: false, serverOutline: true })
+    })
+
+    expect(result.current.parsedFile).toBe(file)
+    expect(result.current.sourceInsight.templateOutline).toBeNull()
+
+    await act(async () => { resolveOutline(outline) })
+    await waitFor(() => expect(result.current.sourceInsight.templateOutline).toEqual(outline))
+    act(() => result.current.cancelParsing())
   })
 
   it('stops local page extraction when the server extraction succeeds', async () => {

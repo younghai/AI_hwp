@@ -182,7 +182,7 @@ describe('review follow-up regressions', () => {
     await act(async () => { await result.current.handleFileSelect(restoredSource) })
 
     expect(fixture.draftApi.setDraft).not.toHaveBeenCalled()
-    expect(fixture.rhwp.parseFile).toHaveBeenCalledWith(restoredSource, { serverExtract: false })
+    expect(fixture.rhwp.parseFile).toHaveBeenCalledWith(restoredSource, { serverExtract: false, serverOutline: true })
   })
 
   it('does not show a generation error after the user cancels intentionally', async () => {

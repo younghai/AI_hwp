@@ -2,6 +2,7 @@ import { DOC_TYPES, getDocTypeMeta } from '../lib/helpers.js'
 import { FormCells } from './FormCells.jsx'
 import { Uploader } from './Uploader.jsx'
 import { MAX_GOAL_CHARS, MAX_NOTES_CHARS } from '../../../shared/limits.js'
+import { countOutlineBodySlots, normalizeTemplateOutline } from '../../../shared/templateOutline.js'
 
 const GOAL_MAX = MAX_GOAL_CHARS
 const NOTES_MAX = MAX_NOTES_CHARS
@@ -28,6 +29,8 @@ export function ControlPanel({
 }) {
   const hasFile = Boolean(sourceFile)
   const isTemplateMode = sourceInsight.mode === 'hwpx-template'
+  const templateOutline = isTemplateMode ? normalizeTemplateOutline(sourceInsight.templateOutline) : null
+  const outlineBodySlots = countOutlineBodySlots(templateOutline)
   const bannerVariant = isTemplateMode || hwpConvertAvailable ? 'template' : 'source'
   const diagramIncomplete = Boolean(
     exportState.diagramReport && exportState.diagramReport.embeddedCount < exportState.diagramReport.requestedCount
@@ -59,6 +62,28 @@ export function ControlPanel({
           <p className="helper">
             {fillMode ? '선택한 표의 칸에만 값을 입력합니다.' : 'HWP 또는 HWPX 양식을 업로드하면 새 문서의 양식으로 사용합니다.'}
           </p>
+        )}
+        {!fillMode && templateOutline && (
+          <div className="template-outline" aria-label="양식 구조">
+            {templateOutline.mode === 'sections' ? <>
+              <p className="template-outline-head">
+                <strong>채울 섹션 {templateOutline.sections.length}개</strong>
+                <span>본문 단락 {outlineBodySlots}개 공간</span>
+              </p>
+              <ol className="template-outline-list">
+                {templateOutline.sections.map((section, index) => (
+                  <li key={`${section.heading}-${index}`}>
+                    <span>{section.heading}</span>
+                    <small>{section.bodySlots > 0 ? `본문 ${section.bodySlots}단락` : '본문 새로 삽입'}</small>
+                  </li>
+                ))}
+              </ol>
+            </> : templateOutline.mode === 'append' ? (
+              <p className="template-outline-note"><strong>새 섹션 추가 방식</strong> — 제목 아래에 AI 섹션을 새로 넣습니다.</p>
+            ) : (
+              <p className="template-outline-note"><strong>본문 구조 확인 필요</strong> — 채울 섹션을 찾지 못했습니다. 초안 생성 후 섹션 구성을 확인해 주세요.</p>
+            )}
+          </div>
         )}
       </div>
 

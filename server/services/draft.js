@@ -8,6 +8,7 @@ import {
   MAX_SOURCE_TEXT_CHARS
 } from '../../shared/limits.js'
 import { buildToc, deriveTitle, labelForDocType, getDocTypeMeta } from '../../shared/docTypes.js'
+import { countOutlineBodySlots, normalizeTemplateOutline } from '../../shared/templateOutline.js'
 import { AI_PROVIDERS, resolveModel } from '../lib/providers-config.js'
 import { createHttpError } from '../lib/errors.js'
 import { callAnthropic, callOpenAICompatible } from './ai.js'
@@ -77,7 +78,9 @@ function normalizeDraftInput(input) {
     title: short(input.title, '문서', '문서 제목'),
     providerKey: short(input.aiProvider, 'anthropic', 'AI 제공자'),
     otherHeadings: rawHeadings.map((heading) => short(heading, '', '섹션 제목')),
-    docFields
+    docFields,
+    // 클라이언트가 보낸 양식 구조는 프롬프트로 들어가므로 서버 경계에서 다시 정규화한다.
+    templateOutline: normalizeTemplateOutline(input.templateOutline)
   }
 }
 
@@ -92,7 +95,7 @@ export async function buildDraftWithAI(input, { onProgress, userKey = 'local', s
   // Optional progress sink for the streaming route (review B2). No-op for the
   // plain JSON endpoint. Kept best-effort — a throwing sink never breaks generation.
   const emit = (evt) => { try { onProgress?.(evt) } catch { /* ignore */ } }
-  const { sourceText, docType, companyName, goal, notes, fileName, targetTitle, providerKey, docFields } = normalizeDraftInput(input)
+  const { sourceText, docType, companyName, goal, notes, fileName, targetTitle, providerKey, docFields, templateOutline } = normalizeDraftInput(input)
 
   const effectiveText = sourceText
     || `제목: ${targetTitle || '문서 초안'}\n목표: ${goal || '일반 문서 작성'}\n메모: ${notes || '없음'}\n회사: ${companyName}`
@@ -113,13 +116,16 @@ export async function buildDraftWithAI(input, { onProgress, userKey = 'local', s
   const fallbackToc = buildToc(docType)
   const title = targetTitle || deriveTitle(fileName, docType)
   const docLabel = labelForDocType(docType)
-  const templateBodySlots = Number(input.templateBodySlots) || null
+  const templateBodySlots = templateOutline ? countOutlineBodySlots(templateOutline) : (Number(input.templateBodySlots) || null)
+  const mockToc = templateOutline?.mode === 'sections'
+    ? templateOutline.sections.map((section) => section.heading)
+    : fallbackToc
 
   const meta = getDocTypeMeta(docType)
   const docFieldLines = buildDocFieldLines(meta, docFields)
 
   const prompt = buildPrompt({
-    effectiveText, hasUploadedTemplate, title, docLabel, companyName, goal, notes, fallbackToc, templateBodySlots,
+    effectiveText, hasUploadedTemplate, title, docLabel, companyName, goal, notes, fallbackToc, templateBodySlots, templateOutline,
     guidance: meta.guidance, docFieldLines
   })
   emit({ phase: 'prompt' })
@@ -131,7 +137,7 @@ export async function buildDraftWithAI(input, { onProgress, userKey = 'local', s
       // No network — synthesize a placeholder draft that still flows through the
       // same tryExtractJson + validateDraftPayload pipeline below.
       return Promise.resolve({
-        text: JSON.stringify(mockDraftJson({ toc: fallbackToc, docLabel, companyName, goal })),
+        text: JSON.stringify(mockDraftJson({ toc: mockToc, docLabel, companyName, goal })),
         usage: null
       })
     }
@@ -235,6 +241,7 @@ export async function buildDraftWithAI(input, { onProgress, userKey = 'local', s
     toc: validated.sections.map((s) => s.heading),
     sections: validated.sections,
     diagrams: validated.diagrams,
+    ...(templateOutline ? { templateOutline } : {}),
     engine: provider.label
   }
 }

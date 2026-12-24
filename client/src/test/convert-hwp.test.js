@@ -124,6 +124,6 @@ describe('HWP conversion flow (HC-3)', () => {
 
     expect(result.current.draftApi.exportState.fileName).toBe('')
     expect(result.current.draftApi.exportState.url).toBe('')
-    expect(rhwp.parseFile).toHaveBeenCalledWith(expect.any(File), { serverExtract: true })
+    expect(rhwp.parseFile).toHaveBeenCalledWith(expect.any(File), { serverExtract: true, serverOutline: true })
   })
 })

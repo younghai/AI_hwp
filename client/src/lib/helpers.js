@@ -1,5 +1,6 @@
 import { DOC_TYPES, buildToc, deriveTitle, labelForDocType, getDocTypeMeta } from '../../../shared/docTypes.js'
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_MB } from '../../../shared/limits.js'
+import { normalizeTemplateOutline } from '../../../shared/templateOutline.js'
 
 export { DOC_TYPES, buildToc, deriveTitle, labelForDocType, getDocTypeMeta }
 export { MAX_UPLOAD_BYTES, MAX_UPLOAD_MB }
@@ -64,7 +65,10 @@ export function withSectionIds(draft) {
 }
 
 export function buildOptimisticDraft({ sourceInsight, docType, companyName, targetTitle }) {
-  const toc = buildToc(docType)
+  const outline = normalizeTemplateOutline(sourceInsight?.templateOutline)
+  const toc = outline?.mode === 'sections'
+    ? outline.sections.map((section) => section.heading)
+    : buildToc(docType)
   const inferredTitle = targetTitle
     || (sourceInsight.fileName ? sourceInsight.fileName.replace(/\.(hwp|hwpx)$/i, '') : '문서 초안')
 

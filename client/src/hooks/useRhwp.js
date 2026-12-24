@@ -3,12 +3,13 @@ import initRhwp, { HwpDocument } from '@rhwp/core'
 import { extractTextFromSvg } from '../lib/helpers.js'
 import { buildPdfFromSvgs } from '../lib/pdf.js'
 import { MAX_SOURCE_TEXT_CHARS, pickSourceText, fetchServerExtract } from '../lib/extractText.js'
+import { fetchTemplateOutline } from '../lib/templateOutline.js'
 
 // Hard cap on PDF pages so a pathological doc can't hang the browser (review C3).
 const MAX_PDF_PAGES = 100
 
 const BUILT_INITIAL = { svgs: [], pageCount: 0, fileName: '', url: '' }
-const SOURCE_INITIAL = { fileName: '', pageCount: 0, previewSvg: '', extractedText: '', mode: '' }
+const SOURCE_INITIAL = { fileName: '', pageCount: 0, previewSvg: '', extractedText: '', mode: '', templateOutline: null }
 
 // Full-document context extraction bounds (review PO-02).
 // 문자 예산은 서버 MD 채택(HC-2)과 공유 — lib/extractText.js 가 정본.
@@ -86,7 +87,7 @@ export function useRhwp() {
     return initPromiseRef.current
   }
 
-  async function parseFile(file, { serverExtract = false } = {}) {
+  async function parseFile(file, { serverExtract = false, serverOutline = false } = {}) {
     if (!file) return null
     parseControllerRef.current?.abort()
     const controller = new AbortController()
@@ -117,10 +118,16 @@ export function useRhwp() {
         previewSvg,
         extractedText: firstPageText,
         extractEngine: 'rhwp',
-        mode: isHwpx ? 'hwpx-template' : 'hwp-source'
+        mode: isHwpx ? 'hwpx-template' : 'hwp-source',
+        templateOutline: null
       }
       setSourceInsight(insight)
       setParseStatus('첫 페이지를 표시했습니다. 초안에 사용할 원문을 추출하는 중입니다...')
+
+      // 양식 구조 분석은 원문 추출과 병렬로 시작하되, 완료가 파일 준비를 늦추지 않는다.
+      const outlineRequest = isHwpx && serverOutline
+        ? fetchTemplateOutline(file, { signal: controller.signal }).catch(() => null)
+        : null
 
       const picked = await resolveSourceText({ file, document, totalPages, initialText: firstPageText, serverExtract, signal: controller.signal })
       if (controller.signal.aborted || parseJobRef.current !== jobId) return null
@@ -131,6 +138,14 @@ export function useRhwp() {
         ? 'HWPX 양식이 분석되었습니다. 업로드한 양식을 결과 문서 템플릿으로 재사용할 수 있습니다.'
         : 'HWP 문서가 분석되었습니다. 원문 내용을 바탕으로 새 HWPX 초안을 생성합니다.'
       setParseStatus(picked.engine === 'hwpconverter' ? `${status} · 표 구조 보존 추출 적용` : status)
+      if (outlineRequest) {
+        void outlineRequest.then((outline) => {
+          if (!outline || controller.signal.aborted || parseJobRef.current !== jobId) return
+          setSourceInsight((current) => (
+            current.fileName === file.name ? { ...current, templateOutline: outline } : current
+          ))
+        })
+      }
       return finalInsight
     } catch (error) {
       if (error.name === 'AbortError' || controller.signal.aborted || parseJobRef.current !== jobId) return null

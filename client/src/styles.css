@@ -1547,6 +1547,53 @@ small.helper {
   border-color: rgba(59, 130, 246, 0.28);
 }
 
+.template-outline {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-sunken);
+}
+.template-outline-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  margin: 0 0 8px;
+  font-size: 0.85rem;
+  color: var(--text);
+}
+.template-outline-head span,
+.template-outline-note { color: var(--muted); font-size: 0.82rem; }
+.template-outline-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  counter-reset: outline-section;
+}
+.template-outline-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: baseline;
+  font-size: 0.84rem;
+  color: var(--text);
+}
+.template-outline-list li::before {
+  counter-increment: outline-section;
+  content: counter(outline-section) '.';
+  flex-shrink: 0;
+  color: var(--muted);
+  font-weight: 700;
+}
+.template-outline-list li > span { min-width: 0; overflow-wrap: anywhere; }
+.template-outline-list small { flex-shrink: 0; color: var(--muted); font-size: 0.76rem; }
+.template-outline-note { margin: 0; line-height: 1.5; }
+.template-outline-note strong { color: var(--text); }
+
 .editable-draft { margin-top: 16px; display: flex; flex-direction: column; gap: 14px; }
 .editable-draft-head { display: flex; flex-direction: column; gap: 8px; }
 .editable-title-field { display: grid; gap: 6px; }
