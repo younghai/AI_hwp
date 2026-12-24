@@ -8,7 +8,7 @@ HWP·HWPX 양식을 업로드해 AI 문서 초안을 만들고, 기존 표의 �
 - 최신 통합 소스와 실행 가이드를 기본 브랜치에 정리했습니다. 기존 v1~v4 자료는 [이전 버전 보관함](./archive/README.md)에서 확인할 수 있습니다.
 - HWPX 지정 칸 입력, 편집 가능한 비교표·일정표, 미리보기와 다운로드 일치 검증을 제공합니다.
 
-[오늘의 변경사항](./CHANGELOG.md#2026-12-24) · [전체 변경 이력](./CHANGELOG.md) · [폴더 구조](#폴더-구조) · [테스트 결과](https://github.com/younghai/AI_hwp/actions/runs/51550568965)
+[오늘의 변경사항](./CHANGELOG.md#2026-12-24) · [전체 변경 이력](./CHANGELOG.md) · [폴더 구조](#폴더-구조) · [자동 테스트 결과](https://github.com/younghai/AI_hwp/actions/workflows/ci.yml)
 
 > 현재 엔진의 지원 범위와 기존에 확인된 문서 표시 문제는 [변경 이력의 품질 점검](./CHANGELOG.md#2026-12-24)을 참고하세요. 유료 AI 제공자 호출과 한컴오피스에서 열기는 별도 검증이 필요합니다.
 
