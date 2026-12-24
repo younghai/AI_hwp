@@ -26,6 +26,17 @@ export const workDirectory = outputDirectory('WORK_DIR', process.env.NODE_ENV ==
   ? path.join(testRoot, 'work')
   : path.join(repoRoot, '.work'))
 
+function resolveUsageDatabasePath() {
+  const configured = process.env.USAGE_DB_PATH
+  if (configured === ':memory:') return configured
+  if (!configured) return path.join(workDirectory, 'usage.sqlite')
+  if (!path.isAbsolute(configured)) throw new Error('USAGE_DB_PATH must be an absolute path or :memory:')
+  return configured
+}
+
+// AI 사용량 원장(SQLite). 원문·프롬프트는 저장하지 않고 소유자 해시와 토큰/비용만 남긴다.
+export const usageDatabasePath = resolveUsageDatabasePath()
+
 // 프로젝트 venv 가 있으면 그 파이썬을, 없으면 시스템 python3 를 쓴다.
 // (빌더는 venv-인식이었지만 validator 는 'python3' 하드코딩 — 같은 저장소의
 // 워커를 서로 다른 인터프리터로 실행하던 드리프트의 해소점.)

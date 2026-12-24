@@ -9,7 +9,7 @@ import {
 } from '../../shared/limits.js'
 import { buildToc, deriveTitle, labelForDocType, getDocTypeMeta } from '../../shared/docTypes.js'
 import { countOutlineBodySlots, normalizeTemplateOutline } from '../../shared/templateOutline.js'
-import { AI_PROVIDERS, resolveModel } from '../lib/providers-config.js'
+import { AI_PROVIDERS, DEFAULT_MAX_OUTPUT_TOKENS, resolveModel } from '../lib/providers-config.js'
 import { createHttpError } from '../lib/errors.js'
 import { callAnthropic, callOpenAICompatible } from './ai.js'
 import { mockDraftJson, mockSectionBody } from './mockAi.js'
@@ -17,6 +17,8 @@ import { getValidAccessToken } from '../lib/oauthTokens.js'
 import { record } from '../lib/metrics.js'
 import { buildDocFieldLines, buildPrompt, buildSectionPrompt, SECTION_SYSTEM_PROMPT } from './promptBuilder.js'
 import { estimateUsage } from '../lib/usage.js'
+import { usageStore as defaultUsageStore } from '../lib/usageStore.js'
+import { logger } from '../lib/logger.js'
 
 // Prefer a valid OAuth access token (refreshed if needed) for OAuth-connected
 // providers, falling back to the static API key. See review BE-05.
@@ -45,6 +47,64 @@ function inputTooLarge(message) {
   const error = createHttpError(message, 413)
   error.code = 'INPUT_TOO_LARGE'
   return error
+}
+
+function usageStoreUnavailable(error) {
+  const wrapped = createHttpError('AI 사용량 원장을 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.', 503)
+  wrapped.code = 'USAGE_STORE_UNAVAILABLE'
+  wrapped.cause = error
+  return wrapped
+}
+
+// 실제 제공자 호출 전 예상 토큰/비용으로 원장 슬롯을 잡는다. 원장을 읽을 수 없으면
+// 유료 호출을 진행하지 않고(fail-closed), 한도 초과는 그대로 429 로 전파한다.
+function reserveUsage(store, limits, event) {
+  try {
+    return store.reserve(event, { limits })
+  } catch (error) {
+    if (error?.code === 'USAGE_LIMIT_EXCEEDED') throw error
+    throw usageStoreUnavailable(error)
+  }
+}
+
+function bestEffortUsage(action, context) {
+  try {
+    return action()
+  } catch (error) {
+    logger.warn({ err: error, ...context }, 'AI usage ledger update failed')
+    return null
+  }
+}
+
+function estimateProjectedUsage(prompt, model, provider, attempts = 1) {
+  const inputTokens = Math.ceil(prompt.length / 3) * attempts + 512 * attempts
+  const outputTokens = (provider.maxOutputTokens || DEFAULT_MAX_OUTPUT_TOKENS) * attempts
+  const estimatedCostUsd = (
+    inputTokens * (model.priceIn || 0) + outputTokens * (model.priceOut || 0)
+  ) / 1_000_000
+  return { inputTokens, outputTokens, estimatedCostUsd }
+}
+
+function buildUsageEstimate({ prompt, outputText = '', usageFromApi, model, elapsedMs = 0, attempts = 1, usageComplete = true, provider }) {
+  const estimate = estimateUsage({
+    promptText: prompt,
+    outputText,
+    usageFromApi,
+    priceIn: model.priceIn || 0,
+    priceOut: model.priceOut || 0,
+    elapsedMs
+  })
+  return {
+    elapsedMs: estimate.elapsedMs,
+    attempts,
+    estInputTokens: estimate.estInputTokens,
+    estOutputTokens: estimate.estOutputTokens,
+    tokensMeasured: estimate.tokensMeasured,
+    usageComplete,
+    estCostUsd: estimate.estCostUsd,
+    provider: provider.label,
+    model: model.id
+  }
 }
 
 // 요청 입력 강제변환과 길이 검사의 단일 지점 (SPEC-P3-e). 세 생성 함수가 각자
@@ -91,7 +151,7 @@ function countStartedSections(partialText) {
 
 const WRITING_PROGRESS_INTERVAL_MS = 400
 
-export async function buildDraftWithAI(input, { onProgress, userKey = 'local', signal } = {}) {
+export async function buildDraftWithAI(input, { onProgress, userKey = 'local', signal, usageStore = defaultUsageStore, usageLimits } = {}) {
   // Optional progress sink for the streaming route (review B2). No-op for the
   // plain JSON endpoint. Kept best-effort — a throwing sink never breaks generation.
   const emit = (evt) => { try { onProgress?.(evt) } catch { /* ignore */ } }
@@ -131,6 +191,22 @@ export async function buildDraftWithAI(input, { onProgress, userKey = 'local', s
   emit({ phase: 'prompt' })
 
   const chosenModel = resolveModel(provider, input.model)
+  const store = usageStore || defaultUsageStore
+  let reservation = null
+  if (!provider.demo) {
+    const projected = estimateProjectedUsage(prompt, chosenModel, provider, 2)
+    reservation = reserveUsage(store, usageLimits, {
+      ownerKey: userKey,
+      operation: 'ai_draft',
+      providerKey,
+      model: chosenModel.id,
+      status: 'reserved',
+      billable: true,
+      ...projected,
+      attempts: 1,
+      usageComplete: false
+    })
+  }
   const providerCall = { providerKey, provider, apiKey, model: chosenModel.id }
   const callOnce = () => {
     if (provider.demo) {
@@ -164,7 +240,54 @@ export async function buildDraftWithAI(input, { onProgress, userKey = 'local', s
   let validated = null
   let lastError = null
   let lastResponseText = ''
+  let usageRecorded = false
+  const addErrorUsage = (error) => {
+    if (!error?.usage) return
+    const errorUsage = estimateUsage({
+      promptText: prompt,
+      outputText: '',
+      usageFromApi: error.usage,
+      priceIn: 0,
+      priceOut: 0,
+      elapsedMs: 0
+    })
+    aggregateUsage.inputTokens += errorUsage.estInputTokens
+    aggregateUsage.outputTokens += errorUsage.estOutputTokens
+  }
+  const finalizeUsage = (status) => {
+    if (usageRecorded) return
+    usageRecorded = true
+    const elapsedMs = Date.now() - startedAt
+    const estimate = estimateUsage({
+      promptText: prompt,
+      outputText: lastResponseText,
+      usageFromApi: aggregateUsage,
+      priceIn: chosenModel.priceIn || 0,
+      priceOut: chosenModel.priceOut || 0,
+      elapsedMs
+    })
+    const event = {
+      ownerKey: userKey,
+      operation: 'ai_draft',
+      providerKey,
+      model: chosenModel.id,
+      status,
+      billable: !provider.demo,
+      inputTokens: estimate.estInputTokens,
+      outputTokens: estimate.estOutputTokens,
+      estimatedCostUsd: estimate.estCostUsd,
+      attempts: Math.max(1, attempts),
+      usageComplete,
+      elapsedMs
+    }
+    if (reservation) {
+      bestEffortUsage(() => store.finalize(reservation.id, event), { operation: 'ai_draft_finalize' })
+    } else if (provider.demo) {
+      bestEffortUsage(() => store.record(event), { operation: 'ai_draft_record' })
+    }
+  }
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (signal?.aborted) finalizeUsage('failed')
     throwIfAborted(signal)
     attempts += 1
     emit({ phase: 'calling', attempt: attempts, provider: provider.label, model: chosenModel.id })
@@ -185,6 +308,8 @@ export async function buildDraftWithAI(input, { onProgress, userKey = 'local', s
       aggregateUsage.outputTokens += attemptUsage.estOutputTokens
       if (!res.usage) usageComplete = false
     } catch (err) {
+      addErrorUsage(err)
+      finalizeUsage('failed')
       record('ai_draft', { ok: false, ms: Date.now() - startedAt })
       throw err
     }
@@ -192,6 +317,7 @@ export async function buildDraftWithAI(input, { onProgress, userKey = 'local', s
     const parsed = tryExtractJson(text)
     if (!parsed) {
       lastError = createHttpError('AI 응답에서 JSON을 추출할 수 없습니다.', 502)
+      if (signal?.aborted) finalizeUsage('failed')
       throwIfAborted(signal)
       continue
     }
@@ -201,18 +327,26 @@ export async function buildDraftWithAI(input, { onProgress, userKey = 'local', s
     } catch (err) {
       if (err instanceof ValidationError) {
         lastError = createHttpError(`AI 응답 형식 오류: ${err.message}`, 502)
+        if (signal?.aborted) finalizeUsage('failed')
         throwIfAborted(signal)
         continue
       }
+      finalizeUsage('failed')
       throw err
     }
   }
   if (!validated) {
+    finalizeUsage('failed')
     record('ai_draft', { ok: false, ms: Date.now() - startedAt })
     throw lastError || createHttpError('AI 응답을 처리할 수 없습니다.', 502)
   }
   const elapsedMs = Date.now() - startedAt
   record('ai_draft', { ok: true, ms: elapsedMs })
+  finalizeUsage('success')
+  const quota = bestEffortUsage(
+    () => store.getSummary(userKey, { limits: usageLimits }),
+    { operation: 'ai_usage_summary' }
+  )
   const usageEstimate = estimateUsage({
     promptText: prompt,
     outputText: lastResponseText,
@@ -231,7 +365,8 @@ export async function buildDraftWithAI(input, { onProgress, userKey = 'local', s
     usageComplete,
     estCostUsd: usageEstimate.estCostUsd,
     provider: provider.label,
-    model: chosenModel.id
+    model: chosenModel.id,
+    ...(quota ? { quota } : {})
   }
 
   return {
@@ -249,7 +384,7 @@ export async function buildDraftWithAI(input, { onProgress, userKey = 'local', s
 // Regenerate the body of a single section (review PO-01, section-level regenerate).
 // Returns plain body text — no JSON wrapper — so the OpenAI-compatible path is
 // given a plain-text system prompt instead of the JSON-forcing default.
-export async function regenerateSectionWithAI(input, { userKey = 'local', signal } = {}) {
+export async function regenerateSectionWithAI(input, { userKey = 'local', signal, usageStore = defaultUsageStore, usageLimits } = {}) {
   const { heading, title, docType, companyName, goal, notes, sourceText, otherHeadings, providerKey } = normalizeDraftInput(input)
 
   if (!heading) throw createHttpError('섹션 제목이 비어 있습니다.', 422)
@@ -261,23 +396,120 @@ export async function regenerateSectionWithAI(input, { userKey = 'local', signal
   if (!provider.demo && !apiKey) throw createHttpError(`API 키가 설정되지 않았습니다. 환경변수 ${provider.envKey}를 설정하거나 UI에서 입력해 주세요.`, 401)
 
   const docLabel = labelForDocType(docType)
+  const prompt = buildSectionPrompt({ title, docLabel, heading, sourceText, companyName, goal, notes, otherHeadings })
+  const chosenModel = resolveModel(provider, input.model)
+  const store = usageStore || defaultUsageStore
+  const startedAt = Date.now()
+
   if (provider.demo) {
-    return { body: mockSectionBody({ heading, companyName, docLabel }) }
+    const body = mockSectionBody({ heading, companyName, docLabel })
+    const usage = buildUsageEstimate({
+      prompt,
+      outputText: body,
+      usageFromApi: null,
+      model: chosenModel,
+      elapsedMs: Date.now() - startedAt,
+      attempts: 1,
+      usageComplete: false,
+      provider
+    })
+    bestEffortUsage(() => store.record({
+      ownerKey: userKey,
+      operation: 'section_regenerate',
+      providerKey,
+      model: chosenModel.id,
+      status: 'success',
+      billable: false,
+      inputTokens: usage.estInputTokens,
+      outputTokens: usage.estOutputTokens,
+      estimatedCostUsd: usage.estCostUsd,
+      attempts: 1,
+      usageComplete: false,
+      elapsedMs: usage.elapsedMs
+    }), { operation: 'section_regenerate_record' })
+    return { body, usage }
   }
 
-  const prompt = buildSectionPrompt({ title, docLabel, heading, sourceText, companyName, goal, notes, otherHeadings })
+  const projected = estimateProjectedUsage(prompt, chosenModel, provider, 1)
+  const reservation = reserveUsage(store, usageLimits, {
+    ownerKey: userKey,
+    operation: 'section_regenerate',
+    providerKey,
+    model: chosenModel.id,
+    status: 'reserved',
+    billable: true,
+    ...projected,
+    attempts: 1,
+    usageComplete: false
+  })
+  let usageRecorded = false
+  const finalizeUsage = (status, usageFromApi) => {
+    if (usageRecorded) return null
+    usageRecorded = true
+    const usage = buildUsageEstimate({
+      prompt,
+      outputText: '',
+      usageFromApi,
+      model: chosenModel,
+      elapsedMs: Date.now() - startedAt,
+      attempts: 1,
+      usageComplete: Boolean(usageFromApi),
+      provider
+    })
+    bestEffortUsage(() => store.finalize(reservation.id, {
+      status,
+      inputTokens: usage.estInputTokens,
+      outputTokens: usage.estOutputTokens,
+      estimatedCostUsd: usage.estCostUsd,
+      attempts: 1,
+      usageComplete: usage.usageComplete,
+      elapsedMs: usage.elapsedMs
+    }), { operation: 'section_regenerate_finalize' })
+    return usage
+  }
 
-  const chosenModel = resolveModel(provider, input.model)
-  throwIfAborted(signal)
-  const res = await callProviderOnce(
-    { providerKey, provider, apiKey, model: chosenModel.id },
-    prompt,
-    { systemPrompt: SECTION_SYSTEM_PROMPT, signal }
-  )
+  let responseUsage = null
+  try {
+    throwIfAborted(signal)
+    const res = await callProviderOnce(
+      { providerKey, provider, apiKey, model: chosenModel.id },
+      prompt,
+      { systemPrompt: SECTION_SYSTEM_PROMPT, signal }
+    )
+    responseUsage = res.usage
 
-  const body = String(res.text || '').trim()
-  if (!body) throw createHttpError('AI가 빈 응답을 반환했습니다.', 502)
-  return { body }
+    const body = String(res.text || '').trim()
+    if (!body) throw createHttpError('AI가 빈 응답을 반환했습니다.', 502)
+
+    const usage = buildUsageEstimate({
+      prompt,
+      outputText: body,
+      usageFromApi: res.usage,
+      model: chosenModel,
+      elapsedMs: Date.now() - startedAt,
+      attempts: 1,
+      usageComplete: Boolean(res.usage),
+      provider
+    })
+    usageRecorded = true
+    bestEffortUsage(() => store.finalize(reservation.id, {
+      status: 'success',
+      inputTokens: usage.estInputTokens,
+      outputTokens: usage.estOutputTokens,
+      estimatedCostUsd: usage.estCostUsd,
+      attempts: 1,
+      usageComplete: usage.usageComplete,
+      elapsedMs: usage.elapsedMs
+    }), { operation: 'section_regenerate_finalize' })
+    const quota = bestEffortUsage(
+      () => store.getSummary(userKey, { limits: usageLimits }),
+      { operation: 'ai_usage_summary' }
+    )
+    return { body, usage: { ...usage, ...(quota ? { quota } : {}) } }
+  } catch (error) {
+    finalizeUsage('failed', error?.usage || responseUsage)
+    throw error
+  }
 }
 
 // (A-rec 7, spec-12) 실험 스파이크 buildDraftParallel 은 제거됐다 — 자기 문서로

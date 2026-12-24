@@ -8,10 +8,12 @@ const REQUEST_TIMEOUT_MS = 120_000
 const STREAM_IDLE_TIMEOUT_MS = 45_000
 const STREAM_TOTAL_TIMEOUT_MS = 5 * 60_000
 
-function serviceError(message, statusCode, code) {
+function serviceError(message, statusCode, code, usage) {
   const error = new Error(message)
   error.statusCode = statusCode
   error.code = code
+  // 잘림·거절 응답도 이미 토큰을 소모했을 수 있어 호출부가 사용량을 원장에 남길 수 있다.
+  if (usage) error.usage = usage
   return error
 }
 
@@ -69,19 +71,21 @@ async function withProvider(provider, externalSignal, timeouts, run) {
 
 // 응답이 끝까지 생성됐는지 확인한다. 잘린 응답을 JSON 파싱 실패로 취급하면 같은
 // 프롬프트를 유료로 다시 보내 또 잘리므로, 별도 오류로 구분해 재시도하지 않는다.
-function assertCompleteResponse(provider, { truncated, refused }) {
+function assertCompleteResponse(provider, { truncated, refused, usage }) {
   if (truncated) {
     throw serviceError(
       'AI 응답이 길이 한도에 걸려 중간에 끊겼습니다. 섹션 수나 원문 분량을 줄인 뒤 다시 생성해 주세요.',
       502,
-      'AI_OUTPUT_TRUNCATED'
+      'AI_OUTPUT_TRUNCATED',
+      usage
     )
   }
   if (refused) {
     throw serviceError(
       `${provider.label}가 이 요청의 작성을 거절했습니다. 입력 내용을 확인한 뒤 다시 시도해 주세요.`,
       422,
-      'AI_PROVIDER_REFUSED'
+      'AI_PROVIDER_REFUSED',
+      usage
     )
   }
 }
@@ -160,13 +164,14 @@ async function streamAnthropic(provider, apiKey, body, scope, onText) {
 
   // 스트림이 message_stop 없이 닫히면 응답이 끝까지 왔는지 알 수 없다.
   if (!finished) throw providerError(provider, 'AI_PROVIDER_RESPONSE_ERROR')
-  assertCompleteResponse(provider, {
-    truncated: stopReason === 'max_tokens',
-    refused: stopReason === 'refusal'
-  })
   const usage = inputTokens === null && outputTokens === null
     ? null
     : { inputTokens: inputTokens || 0, outputTokens: outputTokens || 0 }
+  assertCompleteResponse(provider, {
+    truncated: stopReason === 'max_tokens',
+    refused: stopReason === 'refusal',
+    usage
+  })
   return { text, usage, stopReason }
 }
 
@@ -238,12 +243,13 @@ export async function callOpenAICompatible(provider, apiKey, prompt, { systemPro
   })
 
   const choice = data.choices?.[0]
-  assertCompleteResponse(provider, {
-    truncated: choice?.finish_reason === 'length',
-    refused: choice?.finish_reason === 'content_filter'
-  })
   const usage = data.usage
     ? { inputTokens: data.usage.prompt_tokens || 0, outputTokens: data.usage.completion_tokens || 0 }
     : null
+  assertCompleteResponse(provider, {
+    truncated: choice?.finish_reason === 'length',
+    refused: choice?.finish_reason === 'content_filter',
+    usage
+  })
   return { text: choice?.message?.content || '', usage, stopReason: choice?.finish_reason || null }
 }

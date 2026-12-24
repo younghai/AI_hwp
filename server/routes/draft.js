@@ -59,10 +59,10 @@ router.post('/api/regenerate-section', allowDemoOrRequireSession, async (req, re
   const started = Date.now()
   const signal = requestAbortSignal(req, res)
   try {
-    const { body } = await regenerateSectionWithAI(req.body || {}, { userKey: tokenOwnerKey(req.user), signal })
+    const { body, usage } = await regenerateSectionWithAI(req.body || {}, { userKey: tokenOwnerKey(req.user), signal })
     if (signal.aborted) return
     record('section_regenerate', { ok: true, ms: Date.now() - started })
-    res.json({ ok: true, body })
+    res.json({ ok: true, body, ...(usage ? { usage } : {}) })
   } catch (error) {
     record('section_regenerate', { ok: false, ms: Date.now() - started })
     if (signal.aborted) return

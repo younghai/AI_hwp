@@ -20,6 +20,15 @@ describe('usageMessage', () => {
     expect(usageMessage({ elapsedMs: 1234, estCostUsd: 0, tokensMeasured: false }))
       .toBe('AI 응답 1.2초')
   })
+
+  it('shows remaining billable tokens from the persisted usage summary', () => {
+    expect(usageMessage({
+      elapsedMs: 1234,
+      estCostUsd: 0.12345,
+      tokensMeasured: true,
+      quota: { remaining: { tokens: 1_987_650 } }
+    })).toBe('AI 응답 1.2초 · 비용 $0.1235 · 최근 24시간 토큰 1,987,650 남음')
+  })
 })
 
 describe('providerListErrorMessage', () => {

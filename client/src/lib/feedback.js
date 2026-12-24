@@ -2,7 +2,11 @@ export function usageMessage(usage) {
   if (!usage) return ''
   const prefix = usage.tokensMeasured ? '' : '추정 '
   const cost = usage.estCostUsd > 0 ? ` · ${prefix}비용 $${usage.estCostUsd.toFixed(4)}` : ''
-  return `AI 응답 ${(usage.elapsedMs / 1000).toFixed(1)}초${cost}`
+  const remainingTokens = usage.quota?.remaining?.tokens
+  const remaining = Number.isFinite(remainingTokens)
+    ? ` · 최근 24시간 토큰 ${Math.floor(remainingTokens).toLocaleString('ko-KR')} 남음`
+    : ''
+  return `AI 응답 ${(usage.elapsedMs / 1000).toFixed(1)}초${cost}${remaining}`
 }
 
 export function providerListErrorMessage() {

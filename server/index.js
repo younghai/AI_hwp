@@ -14,6 +14,7 @@ import samplesRouter from './routes/samples.js'
 import historyRouter from './routes/history.js'
 import generatedRouter from './routes/generated.js'
 import metricsRouter from './routes/metrics.js'
+import usageRouter from './routes/usage.js'
 import googleAuthRouter from './routes/googleAuth.js'
 import { createAuthRouter } from './routes/auth.js'
 import { generatedDirectory } from './lib/paths.js'
@@ -58,6 +59,7 @@ app.use(convertHwpRouter)
 app.use(samplesRouter)
 app.use(historyRouter)
 app.use(metricsRouter)
+app.use(usageRouter)
 app.use(googleAuthRouter)
 app.use(createAuthRouter({ oauthBase: OAUTH_REDIRECT_BASE, clientOrigin: CLIENT_ORIGIN }))
 
