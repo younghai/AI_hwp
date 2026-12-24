@@ -25,7 +25,7 @@ pnpm run dev                               # client(5192) + server(8792) 동시 
 
 - **클라이언트**: http://127.0.0.1:5192
 - **서버 API**: http://127.0.0.1:8792
-- 자동 로그인 모드: `pnpm run dev:auto` (client 5193 + server 8793)
+- 대체 포트로 실행: `pnpm run dev:auto` (client 5193 + server 8793)
 
 AI API 키는 두 가지 방법으로 설정:
 1. `server/.env` 파일에 직접 입력 (`ANTHROPIC_API_KEY` 등 — 서버 재시작 필요)
@@ -35,16 +35,16 @@ AI API 키는 두 가지 방법으로 설정:
 
 ### 🔐 외부 배포 (protected 모드)
 
-로컬 기본값은 `AUTH_MODE=local`(인증 없음, 단일 사용자용)입니다. 외부/팀에 공개하려면 `server/.env`에서 아래를 설정하세요 (자세한 항목은 [`server/.env.example`](server/.env.example) 참고):
+로컬 기본값은 `AUTH_MODE=local`(단일 사용자용)입니다. 랜딩 페이지에서 문서 작업을 바로 시작할 수 있고, 화면에서 문서를 다운로드할 때 Google 로그인을 안내합니다. 외부/팀에 공개하려면 `server/.env`에서 아래를 설정합니다. [환경변수 예시](server/.env.example)
 
 ```bash
-AUTH_MODE=protected          # 상태 변경·비용·다운로드 라우트에 Google 로그인 세션 강제
+AUTH_MODE=protected          # 실제 AI 생성과 다운로드에 Google 로그인 세션 필요
 NODE_ENV=production          # mock 로그인 비활성 + 쿠키 secure(HTTPS)
 GOOGLE_CLIENT_ID=...         # protected 모드는 Google OAuth 필요
 GOOGLE_CLIENT_SECRET=...
 ```
 
-protected 모드에서는 인증 게이트·rate limit·helmet·산출물 격리·zip/XXE 방어가 활성화됩니다. HTTPS 프록시 뒤에서 운영하세요.
+protected 모드에서는 로그인 전 예시 초안 생성과 HWPX 미리보기를 체험할 수 있습니다. 로그인하면 같은 미리보기 문서의 다운로드를 이어갑니다. 인증이 필요한 경로와 산출물은 세션별로 제한되며, HTTPS 프록시 뒤에서 운영합니다.
 
 - Google 사용자 ID를 생성물 소유자로 기록합니다. 생성 파일과 `.work/artifacts`의 소유권 메타데이터를 함께 백업·복원해야 합니다. 기존 소유자 정보가 없는 파일은 삭제하지 않으며 protected 모드에서 공개하지 않습니다.
 - protected 모드에서는 mock 로그인과 웹 공용 키 변경을 사용할 수 없습니다. 사용자별 provider OAuth 연결은 별도입니다.
@@ -69,15 +69,22 @@ docker run -p 127.0.0.1:8792:8792 -e ALLOW_INSECURE_LOCAL_AUTH=true ai-hwp
 ## 🎨 기능
 
 - **HWP/HWPX 업로드** — 드래그앤드롭 + 클릭, 파일 크기/페이지 수/형식 표시 (extension + MIME + magic bytes 3중 검증)
-- **rhwp 로컬 파싱** — 첫 페이지 SVG 렌더, 본문 텍스트 추출 (브라우저 내 WASM, 파일이 외부로 나가지 않음)
+- **rhwp 로컬 파싱** — 브라우저에서 첫 페이지를 미리 보고 본문을 추출합니다. 표 구조 추출과 HWPX 생성에는 원본 파일을 앱 서버로 보냅니다. 실제 AI 생성에는 추출한 본문을 선택한 AI 제공자에게 보냅니다.
 - **문서 타입** — 보고서 / 제안서 / 회의록 / 공문서 / 기본 문서 (타입별 목차 템플릿 제공)
 - **AI 초안 생성** — Anthropic Claude / OpenAI / Kimi / xAI (API 키 저장 + OAuth 지원)
-- **다이어그램 자동 삽입** — flowchart / timeline / comparison (cairo 설치 시 PNG로 임베드)
+- **표·흐름도 자동 삽입** — 비교표와 일정표는 다운로드한 HWPX에서 셀을 편집할 수 있습니다. 흐름도는 PNG로 삽입합니다. 보고서 데모에서 두 표를 확인할 수 있습니다.
 - **HWPX 내보내기** — 양식 유지 + AI 본문 치환 + 구조 검증(validation) 후 다운로드
+- **HWP 양식과 다운로드** — HWP 원본을 HWPX 양식으로 변환하고, 생성된 HWPX는 HWP로도 내려받을 수 있습니다. Java 변환기를 실행할 수 없는 환경에서는 내장 rhwp 엔진을 사용합니다.
+
+### 공문 양식에서 지정한 칸만 채우기
+
+첫 화면에서 **공문 담당자 지정 입력** 샘플을 선택하거나, HWPX 업로드 후 **작업 방식 → 양식의 지정 칸만 채우기**를 선택합니다. 같은 항목명이 여러 번 나와도 구역·표·행·열로 구분합니다. 원본 값을 수정하고 **입력한 칸으로 HWPX 생성**을 누르면 저장한 HWPX를 다시 열어 선택한 칸의 값과 나머지 입력 칸의 원본 값을 대조합니다. 화면에는 확인한 칸 수와 변경 전후 값을 표시합니다. 위치나 값이 달라지면 해당 파일의 다운로드를 중단합니다.
+
+이 모드는 AI 호출 없이 본문 표의 항목명과 오른쪽 값 칸을 한 쌍씩 읽습니다. 한 문단의 일반 텍스트 값을 지원하며 중첩 표나 개체가 들어 있는 칸은 편집 대상에서 제외합니다. 원본에 있던 값을 직접 지우면 해당 칸이 비워집니다.
 
 ### 다이어그램 사전 요건 (선택)
 
-브라우저의 PNG 변환이 실패하면 서버가 `libcairo`를 이용해 재시도합니다. 양쪽 변환이 모두 실패하면 도형을 조용히 생략하지 않고 생성을 중단합니다. 다이어그램은 문서당 최대 20개입니다.
+흐름도의 PNG 변환이 실패하면 서버가 `libcairo`를 이용해 재시도합니다. 양쪽 변환이 모두 실패하면 생성을 중단합니다. 비교표와 일정표는 PNG 변환 없이 생성합니다. 표와 흐름도를 합해 문서당 최대 20개를 삽입할 수 있습니다.
 
 ```bash
 brew install cairo          # macOS (서버가 /opt/homebrew/lib 을 자동 탐색)
@@ -86,7 +93,8 @@ apt-get install libcairo2   # Debian/Ubuntu
 
 ### 문서 생성과 오류 처리
 
-- 현재 양식 편집은 XML 구역이 하나인 HWPX를 지원합니다. 다중 구역 또는 구역 선언이 일치하지 않는 템플릿은 명확한 오류로 거절해 뒤쪽 원본 내용이 남지 않게 합니다. 구역 수는 페이지 수와 다릅니다.
+- HWPX 양식의 XML 구역을 문서에 선언된 순서대로 편집합니다. 구역 선언과 실제 파일 구성이 일치하지 않으면 생성을 중단합니다.
+- 초안 생성은 원문 추출이 끝난 뒤 활성화됩니다. 서버의 표 구조 추출에 실패하거나 10초를 넘기면 브라우저에서 추출한 텍스트를 사용합니다.
 - 초안을 수정하면 이전 결과의 다운로드·변환을 비활성화합니다. 수정한 내용으로 다시 생성한 뒤 다운로드하세요.
 - 필수 검증기를 실행할 수 없거나 문서 오류가 발견되면 완료로 표시하지 않습니다. Polaris는 선택적 검증기입니다.
 - AI 스트림 연결이 끊겨도 새 유료 생성을 자동 실행하지 않습니다. 파싱/스키마 복구는 최대 1회이며, 제공자 오류는 자동 재시도하지 않습니다.
@@ -138,6 +146,14 @@ apt-get install libcairo2   # Debian/Ubuntu
 
 이 이력은 `codex/hwp-quality-safety-2026-09-27` 브랜치의 통합본 기준입니다. 기존 `AI_hwp/main`과는 Git 이력이 달라 아직 `main`에 병합되지 않았습니다.
 
+### 2026-12-04 — rhwp 0.9.1
+
+- 브라우저의 HWP/HWPX 파싱·SVG 미리보기와 서버의 HWP↔HWPX 변환에 사용하는 `@rhwp/core`를 `0.9.1`로 고정했습니다. 이 릴리스에는 중첩 표, 셀 내부 그림과 도형, 머리말·꼬리말 및 저장 후 재열기 보정이 포함됩니다. [rhwp 0.9.1 릴리스 노트](https://github.com/edwardkim/rhwp/releases/tag/v0.9.1)
+
+### 2026-11-12 — rhwp 0.9.0
+
+- 브라우저 미리보기와 서버 HWP/HWPX 변환에 사용하는 `@rhwp/core`를 0.9.0으로 고정했습니다. [rhwp 0.9.0 릴리스 노트](https://github.com/edwardkim/rhwp/releases/tag/v0.9.0)
+
 ### 2026-09-27 — 문서 품질 CI와 검증 파일 보존
 
 - 골든 HWPX 검사에 날짜·금액 보존, 중복 문장, 원본 템플릿 안내문 누출 사례를 추가하고 CI에서 격리 서버로 실행합니다. 실행 사례가 0건이면 실패합니다. 생성 요청에 평가용 AI API 호출은 추가하지 않았습니다.
@@ -177,7 +193,7 @@ bash tools/smoke-test.sh         # 정상성 재검증
 
 ## 🔗 참고
 
-- 문서 파싱/렌더링: [`@rhwp/core`](https://www.npmjs.com/package/@rhwp/core) (`0.8.6` exact pin — R2 규칙)
+- 문서 파싱/렌더링/변환: [`@rhwp/core`](https://www.npmjs.com/package/@rhwp/core) (`0.9.1` exact pin)
 - HWPX 빌더: [`scripts/build_hwpx.py`](./scripts/build_hwpx.py) (repo 내장)
 
 ## ⚖️ 라이선스
