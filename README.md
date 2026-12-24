@@ -157,7 +157,7 @@ apt-get install libcairo2   # Debian/Ubuntu
 ### 2026-12-24 — rhwp 0.9.3 업데이트
 
 - 클라이언트와 서버의 `@rhwp/core`를 0.9.1에서 **0.9.3으로 함께 변경**하고 lockfile의 npm 무결성 값을 갱신했습니다. 설치 시 `pnpm install --frozen-lockfile`을 사용합니다.
-- 통합 브랜치에 코드를 올리면 설치, 테스트, 브라우저 미리보기와 다운로드 파일 일치를 GitHub Actions에서 검사합니다. [rhwp 0.9.3 릴리스 노트](https://github.com/edwardkim/rhwp/releases/tag/v0.9.3)
+- GitHub Actions에서 양쪽에 0.9.3이 설치된 것을 확인했습니다. 클라이언트 테스트 106건, 서버 테스트 161건, Python 테스트 80건과 기본 문서 7건이 통과했습니다. Java 없이 HWP↔HWPX 변환과 실제 브라우저의 업로드·초안·미리보기·다운로드 바이트 일치도 확인했습니다. [검증 결과](https://github.com/younghai/AI_hwp/actions/runs/51549998554) · [rhwp 0.9.3 릴리스 노트](https://github.com/edwardkim/rhwp/releases/tag/v0.9.3)
 
 ### 2026-12-24 — 0.9.1 문서 품질 점검 결과
 
